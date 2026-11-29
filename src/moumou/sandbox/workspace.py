@@ -1,3 +1,5 @@
+import functools
+import importlib.util
 import json
 import os
 import re
@@ -10,16 +12,40 @@ from moumou.sandbox.process import SANDBOX_EXEC, run_command
 
 _INSTALL = re.compile(
     r"\b(?:pip(?:\d+(?:\.\d+)?)?|pipx|brew|apt(?:-get)?|cargo|go)\s+install\b"
+    r"|\bpython(?:\d+(?:\.\d+)?)?\s+-m\s+(?:pip\s+install|ensurepip)\b"
     r"|\buv\s+(?:pip\s+install|add|sync)\b"
     r"|\b(?:conda|mamba|poetry|npm|pnpm|yarn|bun)\s+(?:install|add|ci)\b"
     r"|\bnpx\b"
 )
+_QUOTED = re.compile(r"""(['"])(?:\\.|(?!\1).)*\1""")
 _ENV_KEYS = {"PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "SYSTEMROOT"}
 TOOL_TEMP_DIR = ".tool-tmp"
 
 
 def requests_package_install(text: str) -> bool:
-    return bool(_INSTALL.search(text))
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        unquoted = _QUOTED.sub(" ", line)
+        if _INSTALL.search(unquoted):
+            return True
+    return False
+
+
+@functools.lru_cache(maxsize=1)
+def runtime_environment_summary() -> str:
+    """One-line factual summary of package installation capability in this interpreter."""
+    has_pip = importlib.util.find_spec("pip") is not None
+    preinstalled = [pkg for pkg in ("pytest", "httpx", "pydantic", "yaml")
+                    if importlib.util.find_spec(pkg) is not None]
+    pkgs = ", ".join(preinstalled) if preinstalled else "standard library only"
+    if has_pip:
+        return f"Python packages available: {pkgs} (pip is installed)."
+    return (
+        f"Package installer (pip) is NOT available in this environment; preinstalled: {pkgs}. "
+        "Write runtime code using the Python standard library instead of installing third-party packages."
+    )
 
 
 def workspace_sandbox_available() -> bool:

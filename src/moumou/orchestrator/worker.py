@@ -32,6 +32,7 @@ from moumou.context.lineage import (
 )
 from moumou.context.observation import memory_prompt_observation
 from moumou.contracts import (
+    MAX_DEPTH,
     Acceptance,
     AgentInstance,
     HumanRequest,
@@ -50,6 +51,19 @@ from moumou.orchestrator.execution_progress import ExecutionProgress
 from moumou.orchestrator.timing import ROOT_CLOSEOUT_SECONDS, ExecutionClock, ExecutionDeadline
 from moumou.sandbox.local import LocalJail
 from moumou.tools.filesystem import CheckDeliveryTool
+
+#: Side-effect-free or idempotent-network tools safe to run concurrently within one LLM turn.
+_CONCURRENT_TOOLS = frozenset({
+    "read_file",
+    "list_files",
+    "search_files",
+    "web_search",
+    "read_source",
+    "source_history",
+    "verify_source_quote",
+    "verify_artifact_quote",
+    "source_access_audit",
+})
 
 
 class ContextCapacityError(RuntimeError):
@@ -449,7 +463,12 @@ class TaskRunner:
         if ctx.memory_ids:
             self.citations[node.id] = list(ctx.memory_ids)
         self._subscribe(agent.id)
-        tool_specs = self.tools.subset(role.tools)
+        allowed_tools = [
+            name for name in role.tools
+            if not (name == "submit_plan" and node.depth >= MAX_DEPTH)
+            and not (name == "report_blocked" and node.parent_id is None)
+        ]
+        tool_specs = self.tools.subset(allowed_tools)
         _explicit_plan_deps_schema(tool_specs)
         execution_progress = (ExecutionProgress(self.gate, self.trace)
                               if self.execution_progress_enabled else None)
@@ -558,14 +577,30 @@ class TaskRunner:
                         seconds=round(self.scenario_clock.remaining, 2),
                     )
                     reported_closeouts.add("scenario")
-                wrapup_reported = self._append_budget_notice(
-                    node, ctx, step=step, tokens=tokens, seconds=seconds,
-                    wrapup_reported=wrapup_reported, last_call_tokens=last_call_tokens,
-                    submission_only=submission_only,
-                    time_closeout=scenario_closing,
-                    coordination=self._coordination_notice(time_plan, closeout_start)
-                    if teacher_root else "",
+                steps_left = node.budget.max_steps - step + 1
+                tokens_left = node.budget.max_tokens - tokens
+                low_budget = (
+                    tokens_left <= 3 * last_call_tokens
+                    or min(steps_left / node.budget.max_steps,
+                           tokens_left / node.budget.max_tokens) < 0.2
                 )
+                should_notify = (
+                    step == attempted + 1
+                    or step % 8 == 0
+                    or submission_only
+                    or scenario_closing
+                    or low_budget
+                    or (wrapup_reported and step % 4 == 0)
+                )
+                if should_notify:
+                    wrapup_reported = self._append_budget_notice(
+                        node, ctx, step=step, tokens=tokens, seconds=seconds,
+                        wrapup_reported=wrapup_reported, last_call_tokens=last_call_tokens,
+                        submission_only=submission_only,
+                        time_closeout=scenario_closing,
+                        coordination=self._coordination_notice(time_plan, closeout_start)
+                        if teacher_root else "",
+                    )
             estimated = self._ensure_request_fits(node, role, agent, ctx, tool_specs, step=step)
             self.trace.record(
                 task_id=node.id, kind="memory", name="memory_prompt_observed", agent_id=agent.id,
@@ -604,7 +639,11 @@ class TaskRunner:
                         and response.tool_calls[0].name in {"submit_result", "report_blocked"}):
                     raise BudgetExceeded("tokens")
 
-            ctx.add_assistant(response.content, response.tool_calls or None)
+            ctx.add_assistant(
+                response.content,
+                response.tool_calls or None,
+                reasoning_content=response.reasoning_content,
+            )
 
             if not response.tool_calls:
                 if self.repo.targeted_recovery:
@@ -615,7 +654,11 @@ class TaskRunner:
                 await self._finish(node, workspace, TaskResult(summary=response.content or ""))
                 return
 
-            for call in response.tool_calls:
+            tool_calls = response.tool_calls
+            call_idx = 0
+            while call_idx < len(tool_calls):
+                call = tool_calls[call_idx]
+                call_idx += 1
                 if self.repo.targeted_recovery:
                     restricted = self._closeout_tool_error(
                         call.name, wrapup_reported, submission_only,
@@ -628,6 +671,35 @@ class TaskRunner:
                         self.trace.record(task_id=node.id, kind="task", name="budget_tool_deferred",
                                           tool=call.name, step=step)
                         ctx.add_tool_result(call.id, ToolResult(ok=False, error=restricted))
+                        continue
+                if call.name in _CONCURRENT_TOOLS:
+                    batch = [call]
+                    while call_idx < len(tool_calls):
+                        nxt = tool_calls[call_idx]
+                        if nxt.name not in _CONCURRENT_TOOLS:
+                            break
+                        if self.repo.targeted_recovery and self._closeout_tool_error(
+                            nxt.name, wrapup_reported, submission_only,
+                            candidate=node.id in self._candidates,
+                            repairing=repairing,
+                            root_closeout=(closeout_start is not None
+                                           and node_clock.active_seconds >= closeout_start),
+                        ) is not None:
+                            break
+                        batch.append(nxt)
+                        call_idx += 1
+                    if len(batch) > 1:
+                        results = await asyncio.gather(
+                            *(dispatcher.execute(item, node, agent, workspace) for item in batch)
+                        )
+                        for item, res in zip(batch, results, strict=True):
+                            if res.artifacts:
+                                self._tool_writes[node.id].update(res.artifacts)
+                                self._record_draft_writes(node, workspace, res)
+                            ctx.add_tool_result(
+                                item.id, res, tool_name=item.name, workspace=workspace,
+                                limit=self._tool_result_chars(),
+                            )
                         continue
                 if call.name == "report_blocked":
                     try:

@@ -1,5 +1,6 @@
 """Web search with bounded JSON output and sanitized provider errors."""
 
+import asyncio
 import json
 import os
 
@@ -34,6 +35,22 @@ class WebSearchTool:
         self.key_env = _KEY_ENV[self.provider]
         self.api_key = api_key
         self.transport = transport
+        self._client: httpx.AsyncClient | None = None
+        self._client_loop: asyncio.AbstractEventLoop | None = None
+
+    def _shared_client(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        if (self._client is None or self._client.is_closed
+                or self._client_loop is not loop):
+            self._client = httpx.AsyncClient(timeout=20)
+            self._client_loop = loop
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+        self._client = None
+        self._client_loop = None
 
     async def run(self, args, ctx):
         try:
@@ -63,7 +80,18 @@ class WebSearchTool:
                     },
                 }
                 result_field, url_field, snippet_field = "results", "url", "content"
-            async with httpx.AsyncClient(transport=self.transport, timeout=20) as client:
+            if self.transport is not None:
+                async with httpx.AsyncClient(transport=self.transport, timeout=20) as client:
+                    async with client.stream(method, endpoint, **options) as response:
+                        if response.status_code != 200:
+                            return ToolResult(ok=False, error=f"search HTTP {response.status_code}")
+                        body = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            if len(body) + len(chunk) > 2 * 1024 * 1024:
+                                return ToolResult(ok=False, error="search response exceeds 2 MiB")
+                            body.extend(chunk)
+            else:
+                client = self._shared_client()
                 async with client.stream(method, endpoint, **options) as response:
                     if response.status_code != 200:
                         return ToolResult(ok=False, error=f"search HTTP {response.status_code}")

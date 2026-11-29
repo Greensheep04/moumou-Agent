@@ -15,17 +15,32 @@ from moumou.sandbox.workspace import TOOL_TEMP_DIR, run_workspace_command
 from moumou.tools.filesystem import _walk
 
 
+_IGNORED_SNAPSHOT_DIRS = frozenset({
+    TOOL_TEMP_DIR, "__pycache__", ".pytest_cache", ".evaluation", ".git", ".venv", "node_modules",
+})
+
+
 def snapshot(jail):
+    """Fast stat-based change fingerprint skipping cache/framework directories."""
     result = {}
-    for path in _walk(jail, jail.root):
-        relative = path.relative_to(jail.root)
-        if path.name.startswith(".p1-") or relative.parts[0] == TOOL_TEMP_DIR:
-            continue
-        digest = hashlib.sha256()
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(65536), b""):
-                digest.update(chunk)
-        result[jail.relative(path)] = digest.digest()
+    root = jail.root
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in _IGNORED_SNAPSHOT_DIRS and not os.path.islink(os.path.join(dirpath, d))
+        ]
+        for filename in filenames:
+            if filename.startswith(".p1-"):
+                continue
+            full = os.path.join(dirpath, filename)
+            try:
+                st = os.lstat(full)
+            except OSError:
+                continue
+            if os.path.islink(full):
+                continue
+            rel = Path(full).relative_to(root).as_posix()
+            result[rel] = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
     return result
 
 

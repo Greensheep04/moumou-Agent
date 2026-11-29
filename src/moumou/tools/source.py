@@ -136,6 +136,7 @@ class ReadSourceTool:
         self.max_bytes, self.request_timeout_s = max_bytes, request_timeout_s
         self.max_redirects, self.cache_ttl_s = max_redirects, cache_ttl_s
         self._lock = asyncio.Lock()
+        self._inflight: dict[str, asyncio.Future] = {}
 
     async def _addresses(self, host, port):
         try:
@@ -332,21 +333,42 @@ class ReadSourceTool:
             source = self.store.registered(url)
             if not source:
                 raise ValueError("source URL is not registered; use shared source_history first")
-            async with self._lock:
-                document = self.store.document(url)
-                cached = False
-                if document:
-                    age = (datetime.fromisoformat(timestamp()) -
-                           datetime.fromisoformat(document[0]["retrieved_at"])).total_seconds()
-                    cached = 0 <= age <= self.cache_ttl_s
-                if not cached:
-                    provenance = {"source_request_id": source["request_id"],
-                                  "source_search_retrieved_at": source["retrieved_at"]}
-                    if source.get("variant_of"):
-                        provenance.update({"variant_of": source["variant_of"],
-                                           "derived_format": source["derived_format"]})
-                    async with asyncio.timeout(self.request_timeout_s):
-                        document = await self._fetch(url, provenance)
+            # Coalesce concurrent fetches of the same URL without blocking unrelated URLs.
+            document = self.store.document(url)
+            cached = False
+            if document:
+                age = (datetime.fromisoformat(timestamp()) -
+                       datetime.fromisoformat(document[0]["retrieved_at"])).total_seconds()
+                cached = 0 <= age <= self.cache_ttl_s
+            if not cached:
+                owner = False
+                pending = self._inflight.get(url)
+                if pending is None:
+                    pending = asyncio.get_running_loop().create_future()
+                    self._inflight[url] = pending
+                    owner = True
+                if owner:
+                    try:
+                        provenance = {"source_request_id": source["request_id"],
+                                      "source_search_retrieved_at": source["retrieved_at"]}
+                        if source.get("variant_of"):
+                            provenance.update({"variant_of": source["variant_of"],
+                                               "derived_format": source["derived_format"]})
+                        async with asyncio.timeout(self.request_timeout_s):
+                            document = await self._fetch(url, provenance)
+                        if not pending.done():
+                            pending.set_result(document)
+                    except BaseException as exc:
+                        if not pending.done():
+                            pending.set_exception(exc)
+                            pending.exception()
+                        raise
+                    finally:
+                        if self._inflight.get(url) is pending:
+                            self._inflight.pop(url, None)
+                else:
+                    document = await asyncio.shield(pending)
+                    cached = True
             metadata, text = document
             if offset > len(text):
                 raise ValueError("source offset exceeds the retrieved document length")
