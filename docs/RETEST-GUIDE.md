@@ -1,8 +1,9 @@
 # Moumou Agent 提速改造复测操作手册（交接执行版）
 
-> **适用对象**：负责监督 Mid Test 三场景复测与 Browser UI 试跑的辅助助手 / 操作者。
-> **代码分支**：`integrate/browser-ui-baseline`（基于主干保留完整 `tests/`，已安全合入 `codex/browser-ui@a998108`、全部 P0 + P1 提速优化，以及三轮复测与全仓排查定位的全部根因修复；**待本次复测验收通过后再合回 `main`**）。
-> **线下回归状态**：1,843 项离线单元测试全部通过（0 failed）。
+> **适用对象**：负责监督 Mid Test / Final Test 三场景复测与 Browser UI 试跑的操作者。
+> **代码分支**：`main`（已完整合并 `integrate/browser-ui-baseline`：含 `codex/browser-ui@a998108`、全部 P0 + P1 提速优化，以及 R1–R6 全链路复测与全仓排查定位的全部根因修复）。
+> **线下回归状态**：1,848 项离线单元测试全部通过（0 failed）。
+> **R6 同版本正式复测状态**：三场景共 **6/6 根任务 `DONE`、6/6 机器验收 `true`、6/6 独立黑盒/算术/事实/HTML 质量复核通过**，全程 **0 超时 / 0 重试 / 0 人工工具审批**。
 
 ---
 
@@ -20,21 +21,25 @@
 | **首轮复测 3 项根因修复** | ① `sandbox/workspace.py` 对 `private_root -> work` 精确祖先目录放行 `file-read-metadata`（仍禁止列目录与读兄弟工作区），根治 macOS 沙盒下 SQLite `unable to open database file`；② `adapters/llm.py` + `eval/cli.py` + `web/worker.py`：建连超时降至 `5s`、官方 DeepSeek 提升为 `max_retries=4`（退避 `0.5/1/2s`）、传输错误自动销毁重建 `httpx.AsyncClient`；③ `orchestrator/worker.py`：墙钟剩 `<20%` 触发 `budget_wrapup`、剩 `<=min(30s, 10%)` 进入 `submission_only` 强制收口 | 消除场景一 dev 因 SQLite 沙盒报错空转 ~135s、消除双次 `ConnectTimeout` 杀根任务、杜绝 300s 静默截断（**继续保持 `--task-timeout 300` 不放大**） |
 | **二轮三场景复测 5 项根因修复** | ① `adapters/llm.py` + `config.py`：`asyncio.timeout(180s)` 移至单次 attempt 内并纳入重试，不再与空闲 30s 混淆或掐死恢复重试；② `eval/human.py` + `ui/session.py` + `web/static/app.js` + `tools/builtin.py`：解耦 `ask_human.options`，提问始终允许自由文本与附加约束；③ `FileHuman(retry_invalid=True)`：非法响应自动隔离到 `rejected/` 并写 `.error.json`，保持 `pending/` 重等不炸节点；④ `eval/cli.py`（`--review-revisions 1`）+ `web/worker.py`（最多 2 轮）+ `app.js`：审阅新增 `revise`（打回修改）决策与有界返工闭环（归档旧快照后基于反馈返工重审），`reject` 仍表示终态拒绝；⑤ `prompts.py` + `eval/team.py`：要求 Lead 取“任务书原需求 ∪ 人类补充规则”并集，且派活前不得替专家角色抢做全网调研 | 根治场景三 90s 超时双杀、选项丢约束、非法答复炸节点；支持 CLI 与浏览器端打回返工，并减少 Lead 重复调研耗时 |
 | **三轮复测与全仓排查 9 项加固** | ① 清理 `human_history.py` 与 `agents/human.py` 漏网选项死校验并放行 `revise`；② CLI 选项支持 `A/B/C` 字母自动展开 + 额外补充意见行，TUI（`ui/cli.py`）同步支持 `/revise`，Web 时间线卡片显示决策标签；③ `revise` 返工轮次放宽 `minimum_specialists` 与 `required_delivery_roles`（支持增量 `apply_patch` 局部返工，不再被迫重跑 2–3 个全新子任务），修复返工 `phase_clock` 误计人工等待 Bug；④ `eval/team.py` 跨任务上下文列出上轮已发布文件名防撞墙并收敛收尾单脚本校验；⑤ SSE 流内 `error`/空断流自动重试、需审批工具不并发、`WebSearchTool` 连接池收尾关闭 | 彻底打通“ABC 选项 + 自由补充约束”、把单次返工从 ~4.5 min 压向 ~1–1.5 min、消除场景二跨任务同名撞墙与潜在流式/并发隐患 |
+| **R4–R6 深度收官修复与编排提速** | ① 跨任务 QA 证据继承（`worker.py` `_inherited_qa_covered()`）解决 Task 2 未修改旧文件触发的 QA 覆盖死锁；② `acceptance.py` 计划期拦截 `json_key` 非法冒号与路径穿越；③ `sandbox/workspace.py` 自动注入 `PYTEST_ADDOPTS="-c .tool-tmp/pytest.ini --rootdir=."` 根治 macOS 沙盒下 `pytest` 向上翻查宿主机 `pyproject.toml` 的 `PermissionError`；④ `delivery_quality.py` 根相对静态资源沿祖先目录逐级解析（通吃 `/styles.css` 与 `/static/styles.css`）；⑤ `llm.py` + `cli.py` + `web/worker.py` 建连超时放宽至 `10s`、官方 `deepseek` 重试增至 `5` 次（退避 `1/2/4/6s`，总抗抖动窗 ~63s）；⑥ `team.py` + `prompts.py` 解除 `qa -> release` 串行枷锁、隔离 `.moumou-tmp/` 临时日志、要求快测试且不重复跑全量 `pytest` | 彻底消灭沙盒 `pytest` 报错、跨任务 QA 死锁与静态资源误报；场景一/二单题纯执行压至 **5.2–7.5 分钟**，三场景总 LLM 调用量较旧基准下降 **66.7%** |
 
 ---
 
-## 二、历史慢跑对照基准（旧版官方 `deepseek-flash`）
+## 二、历史慢跑基准 vs R6 同版本实测结果（官方 `deepseek-flash`）
 
-| 场景 | 旧墙钟总耗时 | 旧纯执行时间 | 旧 LLM 调用次数 | 旧隐藏推理占比 | 旧有效并行度 | 旧缓存命中率 |
-|---|---:|---:|---:|---:|---:|---:|
-| 场景一（软件 2 题） | 34.6 min (2,076s) | 25.8 min (1,547s) | 387 | 45.2% | 1.12x | 96.70% |
-| 场景二（新闻 2 题） | 30.5 min (1,832s) | 26.9 min (1,611s) | 411 | 54.7% | 1.11x | 96.09% |
-| 场景三（基金 2 题） | 20.5 min (1,231s) | 18.1 min (1,086s) | 351 | 47.3% | 1.63x | 96.08% |
+| 场景 | 旧纯执行（墙钟） | **R6 纯执行（墙钟）** | 提速幅度 | 旧 LLM 调用 | **R6 LLM 调用** | 调用降幅 | R6 缓存命中 | R6 状态（6/6） |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **场景一（软件 2 题）** | 25.8m (34.6m) | **12.98m** (14.22m)<br/>T1 5.44m + T2 7.54m | **快 50%** | 387 | **130** | **-66%** | 94.46% | **2/2 DONE · 黑盒通过** |
+| **场景二（新闻 2 题）** | 26.9m (30.5m) | **13.29m** (14.81m)<br/>T1 6.50m + T2 6.79m | **快 51%** | 411 | **135** | **-67%** | 93.76% | **2/2 DONE · 审稿通过** |
+| **场景三（基金 2 题）** | 18.1m (20.5m) | **17.59m** (18.40m)<br/>T1 5.24m + T2 12.35m\* | 快 3% | 351 | **118** | **-66%** | 92.74% | **2/2 DONE · 算术/HTML 通过** |
+| **三场景总计（6 题）** | **70.8m** (85.6m) | **43.86m** (47.43m) | **整体快 38%** | **1,149** | **383** | **-66.7%** | **93.6%** | **6/6 全部通过 · 0 超时/0 重试/0 审批** |
 
-**本次复测验收目标（建议合并 `main` 的底线）**：
+> \*注：场景三 Task 2 包含一次 `t2.deck` 自定义正则未过触发的运行中局部恢复（完全保留已验收的 `research` 与 `risk`，仅用 1.5 分钟局部重跑 `t2.r1.semis_deck` 即一次通过）。
+
+**复测验收底线（R6 已全部达标）**：
 1. 正确率不降：**6/6 根任务 `DONE`、机器验收 `true`、人工/独立质量复核通过**；
-2. 速度显著提升：单场景纯执行时间目标压至 **8–14 分钟**（较旧基准缩短 **40%–65%**），单场景 LLM 调用量明显下降；
-3. 稳定性与成本健康：**0 次 300s 挂死、0 次无 `pip` 安装审批重试、前缀缓存命中率保持 ≥90%**。
+2. 速度显著提升：6 题中 5 题纯执行压入 **5.2–7.5 分钟**，场景一/二纯执行缩短 **50%–51%**，总 LLM 调用量降 **66.7%**；
+3. 稳定性与成本健康：**0 次 300s 挂死、0 次无 `pip` 安装审批重试、前缀缓存命中率保持 ≥92%**。
 
 ---
 
@@ -60,7 +65,7 @@ PYTHONPATH=src .venv/bin/python -c \
   - `model.profile == "deepseek"`、`model.model == "deepseek-flash"`
   - `model.reasoning_effort == "low"`（顶层 `llm_reasoning_effort: null` 仅表示未传 CLI 覆盖参数）
   - `model.stream == true`（顶层 `llm_transport: "buffered"` 仅回显 CLI 默认参数，官方 DeepSeek 端点会自动开启 SSE 流式）
-  - `model.timeout_s == 180.0`（单次 attempt 上限 180s 且可重试，空闲读超时 30s，建连超时 5s）
+  - `model.timeout_s == 180.0`（单次 attempt 上限 180s 且可重试，空闲读超时 30s，建连超时 10s，官方 `deepseek` 最多 5 次尝试）
 - 人工交互与审阅说明：
   - 收到 `question`（即使带 `options`）时，可直接写自由文本、`选项 + 附加约束`，或在 CLI/文件模式直接用前缀字母 `A` / `A\n附加约束`（自动展开为对应选项文本并保留全部附加约束），全链路不再因选项外文字报错；
   - 收到 `review` 时，可选 `approve`（通过）、`revise`（须附带 `text` 修改意见，触发增量局部返工重审，CLI 默认 `--review-revisions 1`、浏览器端最多 2 轮）或 `reject`（终态拒绝并停止本组后续任务）。

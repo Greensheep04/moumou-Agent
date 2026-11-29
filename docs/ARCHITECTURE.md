@@ -30,11 +30,11 @@ flowchart LR
 | 编排 | `src/moumou/orchestrator/` | 状态转换、调度、委派、审批与验收 |
 | 上下文和记忆 | `src/moumou/context/`、`src/moumou/memory/` | 内容准入、压缩、检索、反思和评分 |
 | 工具和工作区 | `src/moumou/tools/`、`src/moumou/sandbox/`、`src/moumou/workspace/` | 文件、子进程、Git、搜索与产物整合 |
-| 交互适配 | `src/moumou/adapters/`、`src/moumou/eval/human.py` | Channel/HumanIO 适配和完整对话记录 |
+| 交互适配 | `src/moumou/adapters/`、`src/moumou/eval/human.py`、`src/moumou/web/` | LLM（含 SSE 流式与分段超时重试）、Channel/HumanIO 适配、FastAPI + SSE 浏览器控制台与完整对话记录 |
 | Trace 存储 | `src/moumou/trace/recorder.py`、`src/moumou/store/trace.py` | 日志、精确任务查询及 SQLite 恢复 |
-| 正式评测 | `src/moumou/eval/` | 原始题源、连续团队、指标与离线证据工具 |
+| 正式评测 | `src/moumou/eval/` | 原始题源、连续团队、交付闭包校验、指标与离线证据工具 |
 
-`Engine` 支持注入工具、工作区、Channel、HumanIO 和记忆实现，默认任务状态保存在 SQLite。扩展约定见[接口说明](INTERFACES.md)。
+`Engine` 支持注入工具、工作区、Channel、HumanIO 和记忆实现，默认任务状态保存在 SQLite。扩展约定见[接口说明](INTERFACES.md)，按模块拆解的源码导读与性能/架构演进复盘见[模块化文档索引](modules/README.md)与[性能诊断与架构踩坑记录](modules/08-performance-and-tech-debt.md)。
 
 ## 一个任务如何执行
 

@@ -632,7 +632,7 @@ async def run_suite(args, scenarios):
             "api_key_env": settings.api_key_env or None,
             "timeout_s": settings.timeout_s,
             "max_retries": (
-                4 if (llm_transport == "buffered"
+                5 if (llm_transport == "buffered"
                       and settings.base_url.startswith("https://api.deepseek.com"))
                 else (2 if llm_transport == "buffered" else None)
             ),

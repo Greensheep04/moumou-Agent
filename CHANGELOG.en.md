@@ -4,6 +4,21 @@
 
 [简体中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
+## 2026-11-30 · Browser UI Integration, End-to-End Speedup & 6/6 Verified Mid Test Release
+
+Safely merged the FastAPI + SSE Browser UI baseline (`codex/browser-ui@a998108`) onto `main` while preserving the full regression test suite and `eval/tasks/` benchmark, delivered the complete P0/P1 speedup suite and R1–R6 hardening fixes, and passed **6/6 Mid Test root tasks** on one frozen codebase.
+
+### Key Highlights
+- **Browser UI & Runtime Alignment**: Integrated `src/moumou/web/` with a reasoning-effort selector (`low` default), decision timeline badges, bounded `revise` loop, `background_reflection`, `execution_progress`, manual `fs_delete` approval enforcement, and terminal SSE auto-stop.
+- **Speedup & Parallel Orchestration**: Default `reasoning_effort="low"` with `reasoning_content` preservation, SSE streaming with per-attempt `180s` timeout / `30s` idle / `10s` connect / `max_retries=5` + socket pool reset, intra-turn concurrent read-only tools, per-URL `read_source` dedup, batch `apply_patch` / `verify_source_quote` / `verify_artifact_quote`, lean parallel `dev -> [qa || release] -> lead` DAG, `.moumou-tmp/` log isolation, and runtime environment summary (eliminating `pip` trial-and-error approvals).
+- **HITL & Hardening**: Decoupled `ask_human.options` so `A/B/C` shortcuts and free-text constraints always work; `FileHuman(retry_invalid=True)` quarantining; bounded incremental `revise`; macOS `sandbox-exec` ancestor metadata fix (SQLite) & `PYTEST_ADDOPTS` rootdir pin; cross-task QA inheritance (`_inherited_qa_covered`); ancestor webroot static asset resolution in `delivery_quality.py`; plan-time `json_key` colon validation.
+
+### Verification
+- **Offline regression**: `pytest tests -q` — **1,848 passed, 59 skipped, 0 failed**.
+- **Mid Test R6 (official `deepseek-flash`, `reasoning_effort="low"`)**: **6/6 DONE, 6/6 machine accepted, 6/6 independently verified (`human_accepted`)**; total pure execution **43.86 min** vs **70.8 min** baseline (**S1 12.98m -50%, S2 13.29m -51%, S3 17.59m**), total LLM calls **383** vs **1,149** (**-66.7%**), **0 timeouts / 0 retries / 0 manual tool approvals**, **93.6%** prefix cache hit rate.
+
+---
+
 ## Unreleased · Human context and evaluation delivery
 
 Current development adds scoped same-task question recovery, fresh approval feedback,
