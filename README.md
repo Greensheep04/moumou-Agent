@@ -13,9 +13,21 @@ Moumou 将人类提出的任务交给一组协作智能体执行。智能体可�
 | 安装依赖、配置运行环境 | [环境配置](docs/SETUP.md) |
 | 运行老师题目、理解结果 | [评测流程](docs/EVAL.md) |
 | 准备最终提交与证据 | [交付清单](docs/DELIVERY.md) |
-| 理解路由、记忆与隔离 | [系统架构](docs/ARCHITECTURE.md) |
+| 理解路由、记忆与隔离 | [系统架构](docs/ARCHITECTURE.md) · [模块化源码指南](docs/modules/README.md) |
 | 对接其他模块 | [接口说明](docs/INTERFACES.md) · [团队职责](docs/roles/TASKS.md) |
-| 查看验证版本与待验收事项 | [性能与验证](docs/PERFORMANCE.md) |
+| 查看验证版本与待验收事项 | [性能与验证](docs/PERFORMANCE.md) · [复测指引](docs/RETEST-GUIDE.md) |
+| 宏观架构演进与踩坑复盘 | [性能诊断与架构踩坑记录](docs/modules/08-performance-and-tech-debt.md) |
+
+> **2026-11-30 主干正式基线状态**：已将 Browser UI（`src/moumou/web/`）、全套 P0/P1 提速改造（`reasoning_effort="low"`、SSE 分段流式、轮内并发、批量工具、并行 `qa`/`release` 编排）以及 R1–R6 沙盒与验收加固完整合入 `main`。离线回归 **1,848 passed / 59 skipped / 0 failed**；同版本官方 `deepseek-flash` Mid Test 三场景复测（R6）达成 **6/6 根任务 `DONE`、6/6 机器验收 `true`、6/6 独立质量复核通过**（场景一 12.98m `-50%`、场景二 13.29m `-51%`、场景三 17.59m；三场景总 LLM 调用 383 次 `-66.7%`，0 超时 / 0 重试 / 0 人工工具审批；6 题中 5 题纯执行在 5.2–7.5 分钟）。详见 [CHANGELOG.md](CHANGELOG.md)、[docs/RETEST-GUIDE.md](docs/RETEST-GUIDE.md) 与 [docs/modules/08-performance-and-tech-debt.md](docs/modules/08-performance-and-tech-debt.md)。
+
+### 启动浏览器交互界面（Browser UI）
+
+```zsh
+python -m moumou.web --host 127.0.0.1 --port 8765
+# 浏览器打开 http://127.0.0.1:8765，支持思考强度切换、实时 SSE 进度、选项/自由文本澄清与有界 revise 返工
+```
+
+以下保留早期开发阶段的历史验证记录（按各自源码版本独立留证）：
 
 2026-11-19 验证工作树 `79a0dbaa…` 完成1779 passed、8 skipped、Ruff 0 问题。原软件、新闻、基金三场景已分别尝试，三个首题均因正文前HTTP502结束为DEAD，三个第二题未执行，正式交付及新增Tavily均0；内容质量保持未知。测试已按用户请求暂停，502原因尚未确认。执行身份、配置和分阶段证据见[性能报告](docs/PERFORMANCE.md)。
 

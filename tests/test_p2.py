@@ -291,7 +291,7 @@ async def test_human_agent_awaits_async_callback_and_filters_its_binding(tmp_pat
             await human.say("wrong", project_id="p", conversation_id="other")
 
 
-@pytest.mark.parametrize("damage", ["wrong_id", "empty", "wrong_option", "decision"])
+@pytest.mark.parametrize("damage", ["wrong_id", "empty", "decision"])
 async def test_invalid_answer_does_not_consume_the_original_question(damage):
     human = CliHuman()
     req = HumanRequest(id="original", task_id="t1", agent_id="a", kind="question",
@@ -304,10 +304,8 @@ async def test_invalid_answer_does_not_consume_the_original_question(damage):
             payload.request_id = "different"
         elif damage == "empty":
             payload.text = "  "
-        elif damage == "decision":
-            payload.decision = "approve"
         else:
-            payload.text = "unoffered"
+            payload.decision = "approve"
         with pytest.raises(ValueError):
             human.answer(req.id, payload)
         assert human.has_pending and not asked.done()
@@ -379,19 +377,19 @@ async def test_cancelled_questions_are_skipped_and_shutdown_never_invents_an_ans
 async def test_request_snapshot_and_bound_human_scope_remain_original():
     human = CliHuman(project_id="p", conversation_id="c")
     req = HumanRequest(id="snapshot", project_id="p", conversation_id="c", role="a",
-                       task_id="t1", agent_id="a", kind="question", summary="Original",
-                       options=["original"])
+                       task_id="t1", agent_id="a", kind="review", summary="Original",
+                       options=["approve"])
     asked = asyncio.create_task(human.ask(req))
     try:
         await asyncio.sleep(0)
-        req.options[:] = ["mutated"]
+        req.options[:] = ["reject"]
         queued = human.poll_request()
-        assert queued.options == ["original"]
-        queued.options[:] = ["also mutated"]
+        assert queued.options == ["approve"]
+        queued.options[:] = ["reject"]
         with pytest.raises(ValueError, match="options"):
-            human.answer(req.id, HumanResponse(request_id=req.id, text="mutated"))
-        assert human.answer(req.id, HumanResponse(request_id=req.id, text="original"))
-        assert (await asked).text == "original"
+            human.answer(req.id, HumanResponse(request_id=req.id, decision="reject"))
+        assert human.answer(req.id, HumanResponse(request_id=req.id, decision="approve"))
+        assert (await asked).decision == "approve"
         with pytest.raises(ValueError, match="human conversation"):
             await human.ask(req.model_copy(update={"id": "foreign", "conversation_id": "other"}))
     finally:

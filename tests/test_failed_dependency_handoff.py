@@ -174,6 +174,7 @@ def test_all_completed_inputs_are_delivered_before_healthy_consumer_opening(tmp_
                 producer.project_id, producer.conversation_id, f"{producer.role}@{producer.id}",
             )
             (source / filename).write_text("Synthetic completed input", encoding="utf-8")
+            engine.runner._publish_version(producer, source, [filename])
         engine.repo.promote()
         consumer = engine.repo.get("adapt")
         assert consumer.status == "READY"

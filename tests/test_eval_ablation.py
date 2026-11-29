@@ -106,14 +106,25 @@ class ProbeLLM(FakeLLM):
                 return LLMResponse(tool_calls=[ToolCall(
                     id="write", name="write_file", args={"path": f"{name}.txt", "content": name},
                 )])
-            return LLMResponse(content=f"wrote {name}.txt")
+            return LLMResponse(
+                tool_calls=[
+                    ToolCall(id="finish", name="submit_result",
+                             args={"summary": f"wrote {name}.txt", "files": [f"{name}.txt"]})
+                ]
+            )
+        warmup = "warmup:" in brief
+        receipt = "training-receipt.txt" if warmup else "receipt.txt"
         if steps == 0:
-            warmup = "warmup:" in brief
             return LLMResponse(tool_calls=[ToolCall(id="write", name="write_file", args={
-                "path": "training-receipt.txt" if warmup else "receipt.txt",
+                "path": receipt,
                 "content": "checked training only" if warmup else "validated independent input",
             })])
-        return LLMResponse(content="receipt is ready")
+        return LLMResponse(
+            tool_calls=[
+                ToolCall(id="finish", name="submit_result",
+                         args={"summary": "receipt is ready", "files": [receipt]})
+            ]
+        )
 
     async def aclose(self):
         self.closed = True

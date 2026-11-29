@@ -66,9 +66,17 @@ class Console:
         if req.payload:
             body.append("完整参数: " + json.dumps(req.payload, ensure_ascii=False, allow_nan=False))
         if req.options:
-            body.append("选项: " + json.dumps(req.options, ensure_ascii=False))
-        command = (f"/answer {req.id} TEXT" if req.kind == "question" else
-                   f"/approve {req.id} [NOTE] 或 /reject {req.id} [NOTE]")
+            if req.kind == "question":
+                labeled = [f"[{chr(ord('A') + idx)}] {opt}" for idx, opt in enumerate(req.options)]
+                body.append("建议选项（可输字母 A/B/... + 补充约束，或直接自由输入）:\n  " + "\n  ".join(labeled))
+            else:
+                body.append("选项: " + json.dumps(req.options, ensure_ascii=False))
+        if req.kind == "question":
+            command = f"/answer {req.id} TEXT"
+        elif req.kind == "review" and "revise" in req.options:
+            command = f"/approve {req.id} [NOTE]、/revise {req.id} FEEDBACK 或 /reject {req.id} [NOTE]"
+        else:
+            command = f"/approve {req.id} [NOTE] 或 /reject {req.id} [NOTE]"
         body.append("请明确输入: " + command)
         self.rich.print(self._panel(self._text("\n".join(body)), title="等待实际人类决定"))
 
@@ -78,8 +86,8 @@ class Console:
 
 def _response_command(line: str) -> tuple[str, str, str]:
     command, separator, rest = line.lstrip().partition(" ")
-    if command not in {"/answer", "/approve", "/reject"} or not separator:
-        raise ValueError("使用 /answer ID TEXT、/approve ID [NOTE] 或 /reject ID [NOTE]")
+    if command not in {"/answer", "/approve", "/reject", "/revise"} or not separator:
+        raise ValueError("使用 /answer ID TEXT、/approve ID [NOTE]、/revise ID FEEDBACK 或 /reject ID [NOTE]")
     request_id, _, text = rest.lstrip().partition(" ")
     if not request_id:
         raise ValueError("必须指定原请求 ID")
@@ -87,18 +95,20 @@ def _response_command(line: str) -> tuple[str, str, str]:
 
 
 def _response(request: HumanRequest, command: str, text: str) -> HumanResponse:
-    if command not in {"/answer", "/approve", "/reject"}:
+    if command not in {"/answer", "/approve", "/reject", "/revise"}:
         raise ValueError("decision command must be explicit")
     if command == "/answer":
         if request.kind != "question":
-            raise ValueError("审批或复核必须使用 /approve 或 /reject")
-        value = HumanResponse(request_id=request.id, text=text)
+            raise ValueError("审批或复核必须使用 /approve、/revise 或 /reject")
+        from moumou.eval.human import expand_option_choice
+
+        expanded = expand_option_choice(text, request.options) if request.options else text
+        value = HumanResponse(request_id=request.id, text=expanded)
     else:
         if request.kind == "question":
             raise ValueError("业务澄清只能用 /answer，不能变成操作授权")
-        value = HumanResponse(request_id=request.id,
-                              decision="approve" if command == "/approve" else "reject",
-                              text=text or None)
+        decision = {"/approve": "approve", "/reject": "reject", "/revise": "revise"}[command]
+        value = HumanResponse(request_id=request.id, decision=decision, text=text or None)
     return validate_response(request, value)
 
 

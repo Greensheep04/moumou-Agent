@@ -110,6 +110,50 @@ def test_layer_two_drops_old_turns_when_shrinking_is_not_enough():
     assert result.tokens_after <= 256_000
 
 
+def test_layer_two_drops_only_the_oldest_turns_needed_for_the_target():
+    policy = ContextPolicy(compact_trigger_tokens=12_000, compact_target_tokens=10_000)
+    compactor = Compactor(TokenBudget(), policy)
+    messages = transcript(turns=14, chars=3_000)
+    steering = {"role": "user", "content": "[Human steering] Keep weekend bookings disabled."}
+    messages.insert(PINNED + 2, steering)
+
+    result = compactor.compact(messages, PINNED)
+
+    assert result.layer == 2 and result.dropped_turns == 5
+    assert result.tokens_after <= policy.compact_target_tokens
+    assert steering in messages
+    assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == [
+        f"c{index}" for index in range(5, 14)
+    ]
+    assert_no_orphan_tools(messages)
+
+
+def test_newest_tool_batches_survive_an_unreachable_target():
+    policy = ContextPolicy(compact_trigger_tokens=4_000, compact_target_tokens=1_200)
+    compactor = Compactor(TokenBudget(), policy)
+    messages = transcript(turns=4, chars=3_900)
+    snapshot = list(messages)
+
+    result = compactor.compact(messages, PINNED)
+
+    assert not result.applied and result.tokens_after > policy.compact_target_tokens
+    assert messages == snapshot
+
+
+def test_compaction_keeps_recent_output_when_old_turns_make_enough_room():
+    policy = ContextPolicy(compact_trigger_tokens=12_000, compact_target_tokens=10_000)
+    compactor = Compactor(TokenBudget(), policy)
+    messages = transcript(turns=10, chars=2_500)
+    latest = "new source\n" * 1_600
+    messages[-1]["content"] = latest
+
+    result = compactor.compact(messages, PINNED)
+
+    assert result.layer == 2 and result.dropped_turns > 0
+    assert result.tokens_after <= policy.compact_target_tokens
+    assert messages[-1]["content"] == latest
+
+
 def test_pinned_prefix_survives_every_layer():
     compactor = Compactor(TokenBudget(), ContextPolicy())
     messages = transcript(turns=500, chars=3_900)
@@ -145,3 +189,88 @@ def test_policy_rejects_incoherent_thresholds():
         ContextPolicy(compact_trigger_tokens=900_000)
     with pytest.raises(ValueError, match="below"):
         ContextPolicy(compact_trigger_tokens=300_000, compact_target_tokens=400_000)
+
+
+# --- selective shrinkage: older first, failures last, references kept ---------
+def test_shrinking_keeps_a_reference_to_the_full_text():
+    compactor = Compactor(TokenBudget(), ContextPolicy())
+    messages = transcript(turns=70, chars=30_000)
+
+    compactor.compact(messages, PINNED)
+
+    tool_bodies = [m["content"] for m in messages if m["role"] == "tool"]
+    assert any("re-read" in body or "artifacts kept at" in body for body in tool_bodies), (
+        "a shortened result must tell the agent how to get the full text back"
+    )
+
+
+def test_old_results_are_shrunk_before_recent_ones_and_early_stop_keeps_the_rest():
+    """Shrink oldest-first, stop as soon as the target is met.
+
+    Newer results and unresolved failures are only touched when the older bodies
+    are not enough to reach the budget.
+    """
+    compactor = Compactor(TokenBudget(), ContextPolicy())
+    messages = transcript(turns=75, chars=30_000)
+
+    # Turn 1 fails loudly; the most recent turn is also huge.
+    messages[3]["content"] = "Traceback (most recent call last):\n" + "y" * 30_000
+    latest = len(messages) - 1
+    oldest_tool = messages[3]
+
+    result = compactor.compact(messages, PINNED)
+
+    assert result.applied and result.layer == 1
+    # An ordinary old body did the work first ...
+    assert len(messages[PINNED + 2]["content"]) < 30_000, "old results are shrunk first"
+    # ... and the early stop left both the failure evidence and the newest body whole.
+    assert len(oldest_tool["content"]) >= 30_000, (
+        "a failure is evidence and must survive while the budget can be met elsewhere"
+    )
+    assert len(messages[latest]["content"]) >= 30_000, (
+        "the newest result must survive while the budget can be met from older ones"
+    )
+
+
+def test_forced_compaction_honours_an_explicit_budget():
+    """compact_to() must work even when the normal trigger was never reached."""
+    from moumou.context.compactor import Compactor as C
+    from moumou.contracts import ContextPolicy as P
+
+    policy = P(compact_trigger_tokens=600_000, compact_target_tokens=256_000,
+               max_request_tokens=300_000)
+    compactor = C(TokenBudget(), policy)
+    messages = transcript(turns=40, chars=30_000)   # ~400k: below the trigger
+    before = TokenBudget().estimate(messages)
+    assert before < policy.compact_trigger_tokens
+
+    result = compactor.compact_to(messages, PINNED, target=int(before * 0.3))
+
+    assert result.applied and result.layer == 1
+    assert result.tokens_after < before
+
+
+def test_a_failure_only_result_is_not_shrunk_needlessly():
+    """When the target is reachable from the big successes alone, leave evidence whole."""
+    compactor = Compactor(TokenBudget(), ContextPolicy(
+        compact_trigger_tokens=10_000, compact_target_tokens=5_000,
+    ))
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": "a",
+         "tool_calls": [{"id": "c0", "type": "function",
+                         "function": {"name": "x", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c0",
+         "content": "Traceback (most recent call last):\nError: boom\n" + "z" * 40_000},
+    ]
+    for index in range(1, 6):
+        messages.append({"role": "assistant", "content": f"s{index}",
+                         "tool_calls": [{"id": f"c{index}", "type": "function",
+                                         "function": {"name": "x", "arguments": "{}"}}]})
+        messages.append({"role": "tool", "tool_call_id": f"c{index}", "content": "w" * 40_000})
+
+    compactor.compact(messages, PINNED)
+
+    assert "Traceback (most recent call last)" in messages[3]["content"]
+    assert "boom" in messages[3]["content"], "the error evidence must remain readable"

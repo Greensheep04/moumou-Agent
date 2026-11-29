@@ -11,25 +11,46 @@ from pathlib import Path
 from moumou.contracts import ToolResult
 from moumou.sandbox.local import LocalJail
 from moumou.sandbox.process import run_command, timeout_value
+from moumou.sandbox.workspace import TOOL_TEMP_DIR, run_workspace_command
 from moumou.tools.filesystem import _walk
 
 
+_IGNORED_SNAPSHOT_DIRS = frozenset({
+    TOOL_TEMP_DIR, "__pycache__", ".pytest_cache", ".evaluation", ".git", ".venv", "node_modules",
+})
+
+
 def snapshot(jail):
+    """Fast stat-based change fingerprint skipping cache/framework directories."""
     result = {}
-    for path in _walk(jail, jail.root):
-        if path.name.startswith(".p1-"):
-            continue
-        digest = hashlib.sha256()
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(65536), b""):
-                digest.update(chunk)
-        result[jail.relative(path)] = digest.digest()
+    root = jail.root
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in _IGNORED_SNAPSHOT_DIRS and not os.path.islink(os.path.join(dirpath, d))
+        ]
+        for filename in filenames:
+            if filename.startswith(".p1-"):
+                continue
+            full = os.path.join(dirpath, filename)
+            try:
+                st = os.lstat(full)
+            except OSError:
+                continue
+            if os.path.islink(full):
+                continue
+            rel = Path(full).relative_to(root).as_posix()
+            result[rel] = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
     return result
 
 
 class ShellTool:
     name = "shell"
-    description = "Run an approved shell command; this is trusted code, not OS isolation."
+    description = (
+        "Run a shell command in the role workspace. Use approval_scope for package installs "
+        "or external writes. Use read-only commands for accessible files outside the run. "
+        "Local test servers should bind to 127.0.0.1."
+    )
     action_class = "shell"
     timeout_s = 120.0
     params_schema = {
@@ -37,6 +58,7 @@ class ShellTool:
         "properties": {
             "command": {"type": "string"},
             "timeout_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 110},
+            "approval_scope": {"type": "string", "enum": ["install", "external_write"]},
         },
         "required": ["command"],
     }
@@ -56,7 +78,23 @@ class ShellTool:
             raise ValueError("tool timeout_s must be at most 110")
         jail = LocalJail(ctx.workspace)
         before = await asyncio.to_thread(snapshot, jail)
-        result = await run_command(command, jail.root, timeout, ctx.env)
+        if ctx.execution_root is not None:
+            result = await run_workspace_command(
+                command, jail.root, timeout, ctx.execution_root,
+                external_access=ctx.external_access,
+            )
+            if (not result.ok and not ctx.external_access
+                    and ("Operation not permitted" in result.stderr
+                         or "Permission denied" in result.stderr)):
+                result.error = (
+                    f"{result.error}. Workspace execution confines writes to the role workspace "
+                    "and network access to this host. For public web sources use search tools. "
+                    "For an intended install or external network write, set approval_scope. "
+                    "To request deletion of one external file, use delete_file with its exact "
+                    "absolute path if the current tool description permits external deletion."
+                )
+        else:
+            result = await run_command(command, jail.root, timeout, ctx.env)
         after = await asyncio.to_thread(snapshot, jail)
         result.artifacts = sorted(
             k for k in before.keys() | after.keys() if before.get(k) != after.get(k)
@@ -66,7 +104,10 @@ class ShellTool:
 
 class RunPythonTool(ShellTool):
     name = "run_python"
-    description = "Run a workspace Python file or code snippet using the project interpreter."
+    description = (
+        "Run workspace Python using the project interpreter. Use approval_scope for package "
+        "installs or external network writes. Use tempfile and loopback for local tests."
+    )
     params_schema = {
         "type": "object",
         "properties": {
@@ -74,6 +115,7 @@ class RunPythonTool(ShellTool):
             "code": {"type": "string"},
             "args": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]},
             "timeout_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 110},
+            "approval_scope": {"type": "string", "enum": ["install", "external_write"]},
         },
         "oneOf": [{"required": ["path"]}, {"required": ["code"]}],
     }

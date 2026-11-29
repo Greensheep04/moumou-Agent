@@ -50,11 +50,15 @@ def test_team_has_exactly_four_original_roles_without_a_fifth_planner(tmp_path):
         for original in case.roles:
             registered = run.roles.get("teacher-project", original.name)
             assert registered.description == original.description
-        first = run.runner._instance(node, run.roles.get(node.project_id, node.role))
-        second = run.runner._instance(node.model_copy(update={"id": "t2"}),
-                                      run.roles.get(node.project_id, node.role))
+        role = run.roles.get(node.project_id, node.role)
+        first = run.runner._instance(node, role)
+        run.repo.transition(node.id, "RUNNING", "dispatch")
+        run.repo.transition(node.id, "DONE", "complete")
+        state.previous_dialogue_path.write_text("", encoding="utf-8")
+        second_node = submit_teacher_task(run, case, case.task2, Budget(), previous_root=node.id)
+        second = run.runner._instance(second_node, role)
         assert first.id == second.id == "lead"
-        assert first.workspace == second.workspace
+        assert first.workspace != second.workspace
 
 
 def test_nonsoftware_role_prompt_and_factual_context_enter_model_messages(tmp_path):

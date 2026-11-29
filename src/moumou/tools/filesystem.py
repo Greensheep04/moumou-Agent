@@ -1,9 +1,13 @@
 """Workspace-scoped UTF-8 file tools."""
 
 import asyncio
+import hashlib
 import json
 import os
 import shutil
+import stat
+from pathlib import Path
+from typing import NamedTuple
 
 from moumou.contracts import ToolResult
 from moumou.sandbox.local import LocalJail
@@ -58,12 +62,19 @@ class ReadFileTool(FileTool):
                     "UTF-8 character. Returned next_offset is the continuation cursor."
                 ),
             },
+            "include_stats": {
+                "type": "boolean",
+                "description": "When true, include lines/words/chars/sha256 in stderr JSON.",
+            },
         },
         ["path"],
     )
 
     def execute(self, args, jail):
         paged = "offset" in args or "limit" in args
+        include_stats = args.get("include_stats", False)
+        if not isinstance(include_stats, bool):
+            raise ValueError("include_stats must be a boolean")
         if paged:
             offset, limit = args.get("offset", 0), args.get("limit", MAX_OUTPUT)
             if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
@@ -74,11 +85,18 @@ class ReadFileTool(FileTool):
         path = self.path(args, jail)
         if not path.is_file():
             raise ValueError(f"no such file: {args.get('path')}")
+        stats = _text_stats(path) if include_stats else None
         with path.open("rb") as stream:
             if paged:
-                return self._read_page(stream, offset, limit)
+                result = self._read_page(stream, offset, limit)
+                if stats is not None:
+                    meta = json.loads(result.stderr)
+                    meta.update(stats)
+                    result.stderr = json.dumps(meta, sort_keys=True)
+                return result
             text, truncated = clip_bytes(stream.read(MAX_OUTPUT + 1))
-        return ToolResult(ok=True, stdout=text, truncated=truncated)
+        stderr = json.dumps(stats, sort_keys=True) if stats is not None else ""
+        return ToolResult(ok=True, stdout=text, stderr=stderr, truncated=truncated)
 
     @staticmethod
     def _read_page(stream, offset, limit):
@@ -116,6 +134,18 @@ class ReadFileTool(FileTool):
         )
 
 
+def _text_stats(path: Path) -> dict:
+    raw = path.read_bytes()
+    text = raw.decode("utf-8", errors="replace")
+    return {
+        "bytes": len(raw),
+        "chars": len(text),
+        "lines": text.count("\n") + (1 if text and not text.endswith("\n") else 0),
+        "words": len(text.split()),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
 class WriteFileTool(FileTool):
     name = "write_file"
     description = "Create, overwrite or append a UTF-8 file in the workspace."
@@ -140,7 +170,13 @@ class WriteFileTool(FileTool):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a" if mode == "append" else "w", encoding="utf-8", newline="") as stream:
             stream.write(content)
-        return ToolResult(ok=True, artifacts=[jail.relative(path)], stdout="file written")
+        stats = _text_stats(path)
+        summary = (
+            f"wrote {stats['bytes']} bytes "
+            f"(lines={stats['lines']}, words={stats['words']}, chars={stats['chars']}, "
+            f"sha256={stats['sha256']})"
+        )
+        return ToolResult(ok=True, artifacts=[jail.relative(path)], stdout=summary)
 
 
 def _walk(jail, path):
@@ -249,16 +285,68 @@ class SearchFilesTool(FileTool):
         )
 
 
+class ExternalDeleteTarget(NamedTuple):
+    path: Path
+    parent: tuple[int, int]
+    identity: tuple[int, int, int]
+
+
 class DeleteFileTool(FileTool):
     name = "delete_file"
-    description = "Delete a file or explicitly recursive directory; requires approval."
+    description = "Delete a file or explicitly recursive directory in this role workspace."
     action_class = "fs_delete"
     params_schema = _schema(
         {"path": PATH, "recursive": {"type": "boolean", "default": False}}, ["path"]
     )
 
+    def __init__(self, *, protected_paths: tuple[Path, ...] = ()):
+        self.protected_paths = tuple(path.resolve() for path in protected_paths)
+        if self.protected_paths:
+            self.description += (
+                " An exact absolute path to an external regular file requests one-time approval."
+            )
+
+    def external_target(self, args, workspace: Path) -> ExternalDeleteTarget | None:
+        value = args.get("path", "")
+        if not self.protected_paths or not isinstance(value, str):
+            return None
+        path = Path(value)
+        if not path.is_absolute() or path.is_relative_to(workspace.resolve()):
+            return None
+        if args.get("recursive", False) is not False:
+            raise ValueError("external deletion accepts one regular file, without recursion")
+        if (any(path.is_relative_to(root) for root in self.protected_paths)
+                or any(part.casefold() in {".git", ".evaluation", ".framework"}
+                       or part.casefold().startswith(".env") for part in path.parts)):
+            raise PermissionError("protected external path")
+        if os.unlink not in os.supports_dir_fd or path.resolve(strict=True) != path:
+            raise PermissionError("external deletion needs a canonical, non-aliased file path")
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("external deletion accepts one regular file")
+        parent = path.parent.stat()
+        return ExternalDeleteTarget(
+            path, (parent.st_dev, parent.st_ino), (info.st_dev, info.st_ino, info.st_ctime_ns),
+        )
+
+    async def delete_approved(self, target: ExternalDeleteTarget) -> ToolResult:
+        def remove():
+            parent = os.open(target.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(parent)
+                file = os.stat(target.path.name, dir_fd=parent, follow_symlinks=False)
+                if ((info.st_dev, info.st_ino) != target.parent
+                        or (file.st_dev, file.st_ino, file.st_ctime_ns) != target.identity):
+                    raise PermissionError("external file changed after the approval request")
+                os.unlink(target.path.name, dir_fd=parent)
+            finally:
+                os.close(parent)
+            return ToolResult(ok=True, stdout="deleted approved external file")
+
+        return await asyncio.to_thread(remove)
+
     def execute(self, args, jail):
-        path = self.path(args, jail, mutable=True)
+        path = jail.resolve_artifact(args.get("path", "."))
         if not path.exists():
             raise ValueError(f"no such file: {args.get('path')}")
         if not isinstance(args.get("recursive", False), bool):
@@ -270,7 +358,7 @@ class DeleteFileTool(FileTool):
             # escaping the workspace and nested Git management directories.
             for root, dirs, files in os.walk(path, followlinks=False):
                 for name in dirs + files:
-                    jail.resolve(os.path.join(root, name), mutable=True)
+                    jail.resolve_artifact(os.path.join(root, name))
             artifacts = [jail.relative(p) for p in _walk(jail, path)]
             shutil.rmtree(path)
         else:
@@ -279,23 +367,138 @@ class DeleteFileTool(FileTool):
         return ToolResult(ok=True, artifacts=artifacts, stdout="deleted")
 
 
+_MAX_PATCH_EDITS = 32
+
+
 class ApplyPatchTool(FileTool):
     name = "apply_patch"
-    description = "Replace exactly one occurrence of old text in a UTF-8 file."
+    description = (
+        "Replace unique occurrences in a UTF-8 file. Pass either {path, old, new} "
+        "for one edit or {path, edits: [{old, new}, ...]} to apply up to 32 edits atomically."
+    )
     action_class = "fs_write"
-    params_schema = _schema({"path": PATH, "old": TEXT, "new": TEXT}, ["path", "old", "new"])
+    params_schema = _schema(
+        {
+            "path": PATH,
+            "old": TEXT,
+            "new": TEXT,
+            "edits": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": _MAX_PATCH_EDITS,
+                "items": {
+                    "type": "object",
+                    "properties": {"old": TEXT, "new": TEXT},
+                    "required": ["old", "new"],
+                },
+            },
+        },
+        ["path"],
+    )
 
     def execute(self, args, jail):
         path = self.path(args, jail, mutable=True)
-        old, new = args.get("old"), args.get("new")
-        if not isinstance(old, str) or not old or not isinstance(new, str):
-            raise ValueError("old must be non-empty text and new must be text")
+        if "edits" in args:
+            if "old" in args or "new" in args:
+                raise ValueError("pass either edits or old/new, not both")
+            edits = args["edits"]
+            if (not isinstance(edits, list) or not 1 <= len(edits) <= _MAX_PATCH_EDITS
+                    or any(not isinstance(e, dict) for e in edits)):
+                raise ValueError(f"edits must be a list of 1..{_MAX_PATCH_EDITS} {{old, new}} objects")
+            pairs = [(e.get("old"), e.get("new")) for e in edits]
+        else:
+            pairs = [(args.get("old"), args.get("new"))]
+        for index, (old, new) in enumerate(pairs, 1):
+            if not isinstance(old, str) or not old or not isinstance(new, str):
+                raise ValueError(f"edit {index}: old must be non-empty text and new must be text")
         if path.stat().st_size > 1024 * 1024:
             raise ValueError("patch input exceeds 1 MiB")
         with path.open(encoding="utf-8", newline="") as stream:
             text = stream.read()
-        if text.count(old) != 1:
-            raise ValueError("old text must match exactly once")
+        updated = text
+        for index, (old, new) in enumerate(pairs, 1):
+            if updated.count(old) != 1:
+                raise ValueError(f"edit {index}: old text must match exactly once")
+            updated = updated.replace(old, new, 1)
         with path.open("w", encoding="utf-8", newline="") as stream:
-            stream.write(text.replace(old, new, 1))
-        return ToolResult(ok=True, artifacts=[jail.relative(path)], stdout="patched")
+            stream.write(updated)
+        stats = _text_stats(path)
+        summary = (
+            f"patched {len(pairs)} edit(s) "
+            f"(lines={stats['lines']}, words={stats['words']}, chars={stats['chars']}, "
+            f"sha256={stats['sha256']})"
+        )
+        return ToolResult(ok=True, artifacts=[jail.relative(path)], stdout=summary)
+
+
+class CheckDeliveryTool(FileTool):
+    """Dry-run the root delivery closure check without publishing anything.
+
+    The teacher adapter already validates ``result.files`` when a root submits.
+    That check is useful earlier: a release role that is about to hand a package
+    up can run exactly the same validator on exactly the list it intends to
+    submit, so a path mistake is caught while it is still cheap to fix.
+    """
+
+    name = "check_delivery"
+    description = (
+        "Preflight the proposed files and acceptance_files BEFORE submit_result. "
+        "Instructor teams check the assigned machine checks and version evidence as well. "
+        "Nothing is published. Paths in `files` are resolved from this "
+        "role's workspace root, while a link written inside a document is resolved from "
+        "that document's own directory - so 'final/web_article.md' inside a file that "
+        "already lives in final/ means 'final/final/web_article.md'. Reports "
+        "[missing_reference] when a link target is not an existing file, "
+        "[undeclared_reference] when a referenced file exists but is absent from `files`, "
+        "and unsafe or private declarations. An empty list of issues does not prove "
+        "factual quality; it only proves the package closes."
+    )
+    action_class = "fs_read"
+    timeout_s = 30.0
+    params_schema = _schema(
+        {"files": {"type": "array", "items": {"type": "string"}},
+         "acceptance_files": {"type": "array", "items": {"type": "string"}},
+         "freeze_candidate": {"type": "boolean", "description": (
+             "Instructor run only. Use true after completing mandatory edits, to record "
+             "the exact candidate hashes before final validation; use false to reopen it."
+         )}, "open_required_items": {"type": "array", "maxItems": 32, "items": {
+             "type": "string", "minLength": 1, "maxLength": 300,
+         }, "description": "Mandatory items remaining. Pass [] when ready to freeze."}},
+        ["files"],
+    )
+
+    def execute(self, args, jail):
+        files = args.get("files")
+        if not isinstance(files, list) or not all(isinstance(item, str) for item in files):
+            raise ValueError("files must be a list of workspace-relative paths")
+
+        from moumou.eval.delivery_quality import (
+            DeliveryQualityError,
+            validate_delivery,
+        )
+
+        class _Proposed:
+            parent_id = None          # validate as the root delivery would be
+
+        proposed = _Proposed()
+        proposed.files = list(files)
+        try:
+            validate_delivery(proposed, jail.root, proposed)
+        except DeliveryQualityError as exc:
+            report = {
+                "valid": False,
+                "declared_files": len(files),
+                "issues": str(exc),
+                "resolution_rule": (
+                    "result.files paths resolve from the workspace root; links inside a "
+                    "document resolve from that document's directory"
+                ),
+            }
+            return ToolResult(ok=True, stdout=json.dumps(report, ensure_ascii=False))
+        report = {
+            "valid": True,
+            "declared_files": len(files),
+            "issues": "",
+            "note": "package closes; factual and task quality are still reviewed separately",
+        }
+        return ToolResult(ok=True, stdout=json.dumps(report, ensure_ascii=False))

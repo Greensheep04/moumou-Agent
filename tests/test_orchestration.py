@@ -163,7 +163,13 @@ def delegating_llm() -> FakeLLM:
                     ToolCall(id="w", name="write_file", args={"path": name, "content": "hello"})
                 ]
             )
-        return LLMResponse(content=f"wrote {name}")
+        # Publication is the declaration, so the file must be named explicitly.
+        return LLMResponse(
+            tool_calls=[
+                ToolCall(id="s", name="submit_result",
+                         args={"summary": f"wrote {name}", "files": [name]})
+            ]
+        )
 
     return FakeLLM(responder)
 
@@ -334,6 +340,14 @@ def sequential_llm() -> FakeLLM:
                         name="write_file",
                         args={"path": "hello.py", "content": "print('hello, moumou')\n"},
                     )
+                ]
+            )
+        # The producer must declare the file it hands downstream.
+        if first_turn:
+            return LLMResponse(
+                tool_calls=[
+                    ToolCall(id="s", name="submit_result",
+                             args={"summary": "done", "files": ["hello.py"]})
                 ]
             )
         return LLMResponse(content="done")

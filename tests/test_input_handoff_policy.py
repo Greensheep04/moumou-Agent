@@ -51,7 +51,7 @@ def test_missing_edge_is_rejected_before_any_child_is_created(tmp_path):
     with engine(tmp_path, FakeLLM([])) as run:
         configure_team(run, case, require_declared_inputs=True)
         parent = running_parent(run, case)
-        with pytest.raises(DelegationError, match="sibling key in deps"):
+        with pytest.raises(DelegationError, match="must match an entry in deps"):
             run.delegation.apply(parent, plan(deps=[]))
         assert len(run.repo.all_tasks()) == 1
         assert not [e for e in run.trace.query(parent.id) if e.name == "plan_applied"]
@@ -112,6 +112,7 @@ def test_metadata_survives_policy_reconstruction_and_own_edits_are_not_old_revie
         run.repo.transition(writer.id, "RUNNING", "fixture_dispatched")
         run.repo.set_result(writer.id, TaskResult(summary="Fixture", files=["report.md"]))
         run.repo.add_artifacts(writer.id, ["report.md"])
+        run.runner._publish_version(writer, source.parent, ["report.md"])
         run.repo.transition(writer.id, "DONE", "fixture_accepted")
         rebuilt = DeclaredInputs(run.repo, state.workspaces, parent.project_id,
                                  parent.conversation_id, run.trace)

@@ -87,7 +87,17 @@ def responder(messages: list[dict], tools) -> LLMResponse:
                     )
                 ]
             )
-        return LLMResponse(content="Wrote hello.py (3 lines).")
+        # Declare the deliverable: since tool writes are no longer accumulated
+        # into the task's file list, an undeclared file would not propagate.
+        return LLMResponse(
+            tool_calls=[
+                ToolCall(
+                    id="c2",
+                    name="submit_result",
+                    args={"summary": "Wrote hello.py (3 lines).", "files": ["hello.py"]},
+                )
+            ]
+        )
 
     if "role: tech_writer" in system:
         if _steps(messages) == 0:
@@ -103,7 +113,15 @@ def responder(messages: list[dict], tools) -> LLMResponse:
                     )
                 ]
             )
-        return LLMResponse(content="Wrote README.md.")
+        return LLMResponse(
+            tool_calls=[
+                ToolCall(
+                    id="w2",
+                    name="submit_result",
+                    args={"summary": "Wrote README.md.", "files": ["README.md"]},
+                )
+            ]
+        )
 
     return LLMResponse(content="(no scripted behaviour for this role)")
 

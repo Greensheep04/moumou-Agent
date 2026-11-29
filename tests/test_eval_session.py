@@ -34,7 +34,7 @@ def response(name, **arguments):
 
 
 async def exercise_session(tmp_path, monkeypatch, *, first_decision, single_task=False):
-    source = write_cases(tmp_path / "teacher-cases")
+    source = write_cases(tmp_path / "teacher-cases", source_kind="supplementary")
     if single_task:
         readme = source / "README.md"
         readme.write_text(readme.read_text(encoding="utf-8").replace(
@@ -69,7 +69,7 @@ async def exercise_session(tmp_path, monkeypatch, *, first_decision, single_task
         api_key="offline-controller-key", model="offline-course-model",
         base_url="https://offline.invalid", timeout_s=1,
     )
-    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls: settings))
+    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls, profile=None: settings))
     monkeypatch.setattr("moumou.adapters.DeepSeekClient", lambda **kwargs: FakeLLM(script))
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
@@ -188,9 +188,9 @@ async def test_explicit_single_task_scenario_finishes_without_posting_a_syntheti
     )
     assert code == 0 and manifest["status"] == "human_accepted"
     assert manifest["planned_root_goals"] == manifest["goal_metrics"]["verified_successes"] == 1
-    assert manifest["dataset_kind"] == "instructor"
+    assert manifest["dataset_kind"] == "supplementary"
     entry = manifest["scenarios"][0]
-    assert entry["source_kind"] == "instructor"
+    assert entry["source_kind"] == "supplementary"
     assert [task["phase"] for task in entry["tasks"]] == ["task_1"]
     assert [request["phase"] for request in observed] == ["task_1"]
     assert all(event["phase"] != "task_2" for event in transcript)
@@ -231,7 +231,7 @@ async def test_rejected_actual_review_keeps_agent_done_and_stops_before_task_two
                          ids=["formal-policy", "negative-control-bypass"])
 async def test_formal_session_git_mutations_require_human_before_tool_execution(
         tmp_path, monkeypatch, operation, approval_override):
-    source = write_cases(tmp_path / "teacher-cases")
+    source = write_cases(tmp_path / "teacher-cases", source_kind="supplementary")
     case = load_cases(source)[0]
     destination = tmp_path / "git-approval-session"
     payload = ({"operation": "add", "paths": ["booking.txt"]} if operation == "add"
@@ -269,7 +269,10 @@ async def test_formal_session_git_mutations_require_human_before_tool_execution(
         api_key="offline-controller-key", model="offline-course-model",
         base_url="https://offline.invalid", timeout_s=1,
     )
-    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls: model_settings))
+    monkeypatch.setattr(
+        LLMSettings, "from_env",
+        classmethod(lambda cls, profile=None: model_settings),
+    )
     monkeypatch.setattr("moumou.adapters.DeepSeekClient", lambda **kwargs: FakeLLM(script))
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
@@ -295,7 +298,7 @@ async def test_formal_session_git_mutations_require_human_before_tool_execution(
 
     args = cli.parse_args([
         "--tasks", str(source), "--scenario", case.id, "--out", str(destination),
-        "--human", "files", "--quality-review", "deferred",
+        "--human", "files", "--quality-review", "deferred", "--approval-mode", "manual",
     ])
     assert await asyncio.wait_for(cli.run_suite(args, [case]), timeout=15) == 0
     manifest = read(destination / "test.json")

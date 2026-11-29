@@ -18,7 +18,7 @@ MEMBERS = (
 )
 
 
-def write_cases(root):
+def write_cases(root, *, source_kind=None):
     root.mkdir(parents=True, exist_ok=True)
     links = []
     for index, members in enumerate(MEMBERS, 1):
@@ -39,7 +39,8 @@ def write_cases(root):
             (directory / f"0{number + 1}_task_{number}.md").write_text(
                 f"# Task {number}\n\n```text\nOriginal task {number} for team {index}.\n"
                 "Keep Unicode café and exact punctuation!\n```\n", encoding="utf-8")
-    (root / "README.md").write_text("\n".join(links), encoding="utf-8")
+    marker = f"<!-- evaluation-bank: {source_kind} -->\n" if source_kind else ""
+    (root / "README.md").write_text(marker + "\n".join(links), encoding="utf-8")
     return root
 
 

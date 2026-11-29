@@ -114,13 +114,14 @@ def validate_response(request: HumanRequest, response: HumanResponse) -> HumanRe
             raise ValueError("a clarification answer is not a tool approval")
         if parsed.text is None or not parsed.text.strip():
             raise ValueError("a question requires a non-empty answer")
-        if request.options and parsed.text not in request.options:
-            raise ValueError("answer must match one of the original options")
     else:
-        if parsed.decision not in {"approve", "reject"}:
-            raise ValueError("approval/review requires explicit approve or reject")
+        allowed = {"approve", "reject", "revise"} if request.kind == "review" else {"approve", "reject"}
+        if parsed.decision not in allowed:
+            raise ValueError("approval/review requires an explicit decision")
         if request.options and parsed.decision not in request.options:
             raise ValueError("decision is outside the original options")
+        if parsed.decision == "revise" and (parsed.text is None or not parsed.text.strip()):
+            raise ValueError("revision requires non-empty feedback text")
     return parsed
 
 
@@ -131,7 +132,7 @@ class FileSession:
     running/pending marker is not proof that its original process is still alive.
     """
 
-    def __init__(self, root: Path | str):
+    def __init__(self, root: Path | str, *, web: bool = False):
         supplied = Path(root).expanduser()
         if ".." in supplied.parts:
             raise ValueError("RUN must not contain parent traversal")
@@ -142,6 +143,7 @@ class FileSession:
         if self.root != absolute:
             raise ValueError("RUN must not be reached through a directory alias")
         self.read_recoveries: deque[dict] = deque(maxlen=20)
+        self.web = web
         self.manifest()
 
     def _validate_path(self, path: Path) -> Path:
@@ -240,10 +242,12 @@ class FileSession:
 
     def manifest(self) -> dict:
         value, _ = self._read(self._path("test.json"))
+        kind = "web_run" if self.web else "instructor_test"
         if (type(value.get("schema_version")) is not int or value["schema_version"] != 1
-                or value.get("kind") != "instructor_test"
-                or not isinstance(value.get("dataset_kind"), str)
-                or value.get("dataset_kind") not in {"instructor", "supplementary"}):
+                or value.get("kind") != kind
+                or (not self.web and value.get("dataset_kind") not in (
+                    "instructor", "supplementary",
+                ))):
             raise ValueError("--run requires the current formal test.json protocol")
         if value.get("human_mode") != "files":
             raise ValueError("attach requires a backend launched with --human files")
@@ -283,7 +287,7 @@ class FileSession:
                     or ".." in Path(raw).parts or Path(raw).absolute() != path):
                 raise ValueError(f"active.{field} disagrees with the selected RUN")
             self._observe(Path(raw), f"validate active.{field}", lambda checked: checked)
-        return SessionContext(scenario_id, phase)
+        return SessionContext(scenario_id, phase, "web" if self.web else "instructor-group")
 
     def _record(self, context: SessionContext, request_id: str) -> PendingRequest | None:
         if not _ID.fullmatch(request_id):

@@ -18,12 +18,12 @@ from moumou.orchestrator import Engine
 
 
 def setup_suite(tmp_path, monkeypatch):
-    source = write_cases(tmp_path / "cases")
+    source = write_cases(tmp_path / "cases", source_kind="supplementary")
     cases = load_cases(source)
     destination = tmp_path / "session"
     settings = LLMSettings(api_key="offline-test-key", model="offline-model",
                            base_url="https://offline.invalid", timeout_s=1)
-    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls: settings))
+    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls, profile=None: settings))
 
     def script(messages, tools):
         names = {tool.get("function", {}).get("name") for tool in (tools or [])}

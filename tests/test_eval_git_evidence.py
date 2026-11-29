@@ -83,7 +83,9 @@ async def test_registered_context_remains_readable_and_clean_across_delivery_and
         assert archive.read_bytes() == original
 
         reopened = GitWorkspaces(provider.root)
-        assert reopened.allocate(node.project_id, node.conversation_id, "lead") == target
+        assert reopened.allocate(node.project_id, f"{node.conversation_id}--{node.id}", "lead") == (
+            target
+        )
         assert not reopened.git(target, "status", "--porcelain").stdout.strip()
         (child / "delivery.txt").write_text("declared second delivery", encoding="utf-8")
         assert reopened.integrate(child, target, ["delivery.txt"]).ok
@@ -154,7 +156,7 @@ async def test_task_two_never_overwrites_existing_tracked_history_before_rejecti
             json.dumps({"event": "fixture_transcript", "text": "SYNTHETIC new history"}) + "\n",
             encoding="utf-8",
         )
-        target = state.workspaces["lead"]
+        target = run.workspace.for_root("t2")["lead"]
         relative = ".evaluation/prior-dialogue.txt"
         history = target / relative
         history.parent.mkdir(parents=True)
@@ -186,6 +188,7 @@ async def test_task_two_never_overwrites_existing_tracked_history_before_rejecti
         assert provider.git(target, "show", ":" + relative).stdout == before_staged_bytes
         assert exclude.read_bytes() == before_exclude
         assert [node.id for node in run.repo.all_tasks()] == [first.id]
+        assert state.workspaces["lead"] != target
 
 
 @pytest.mark.parametrize("dirty_path", ["uncommitted.txt", ".evaluation/agent-note.txt"])

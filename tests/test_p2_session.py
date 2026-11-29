@@ -65,18 +65,20 @@ def test_explicit_answer_is_atomically_staged_without_consuming_or_rewriting_evi
     assert client.pending() == [], "a staged answer must not be offered for another answer"
 
 
-@pytest.mark.parametrize("damage", ["wrong_id", "empty", "outside_options", "question_approval"])
+@pytest.mark.parametrize("damage", ["wrong_id", "empty", "outside_decision", "question_approval"])
 def test_invalid_answers_do_not_publish_any_file(tmp_path, damage):
-    root, client, item = make_session(tmp_path, options=("keep", "cancel"))
-    payload = {"request_id": item.request_id, "text": "keep"}
-    if damage == "wrong_id":
-        payload["request_id"] = "another-question"
-    elif damage == "empty":
-        payload["text"] = "   "
-    elif damage == "outside_options":
-        payload["text"] = "invented"
+    if damage == "outside_decision":
+        root, client, item = make_session(tmp_path, kind="review", options=("approve", "reject"))
+        payload = {"request_id": item.request_id, "decision": "revise", "text": "retry"}
     else:
-        payload["decision"] = "approve"
+        root, client, item = make_session(tmp_path, options=("keep", "cancel"))
+        payload = {"request_id": item.request_id, "text": "keep"}
+        if damage == "wrong_id":
+            payload["request_id"] = "another-question"
+        elif damage == "empty":
+            payload["text"] = "   "
+        else:
+            payload["decision"] = "approve"
     with pytest.raises(ValueError):
         client.stage_response(item, HumanResponse(**payload))
     assert list((root / "scenario_1/human/responses").iterdir()) == []
