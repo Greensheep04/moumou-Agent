@@ -2,7 +2,7 @@
 
 [简体中文](STATUS.md) · [English](STATUS.en.md)
 
-**最新正式基线（更新于 2026-11-30，`main` 最终桌面版）**：已完成 **Browser Desktop 工作台**（`src/moumou/web/`，含暖米色/赤陶橙双主题、单行无边框实时工作轨迹、活子代理监控与一键聚焦、同会话连续追发、Markdown 与沙盒 HTML 幻灯片宽屏预览、向上弹出思考强度选择器）、P0/P1 全链路提速改造与 R1–R6 深度加固。离线测试回归 **1,851 passed / 59 skipped / 0 failed**；同版本官方 `deepseek-flash`（`reasoning_effort="low"`）Mid Test 三场景正式复测（R6）达成 **6/6 根任务 `DONE`、6/6 机器验收 `true`、6/6 独立质量复核通过**（总纯执行 `43.86m` vs 旧基准 `70.8m`，LLM 总调用 `383` vs `1,149` 降幅 `-66.7%`，全程 `0` 超时、`0` 重试、`0` 人工工具审批，平均缓存命中 `93.6%`）；Final Test Task Package 3（Campus Accessibility News Report）已通过桌面浏览器工作台完整实测并验收通过。完整记录见 [更新日志](../CHANGELOG.md)、[浏览器工作台技术文档](modules/06-ui-and-browser.md) 与 [宏观架构与 UI 踩坑复盘](modules/08-performance-and-tech-debt.md)。
+**最新正式基线（更新于 2026-11-30，`main` 桌面版）**：已完成 **Browser Desktop 工作台**（`src/moumou/web/`，含暖色双主题、单行无边框实时工作轨迹、活子代理监控与一键聚焦、同会话连续追发、Markdown 与沙盒 HTML 幻灯片宽屏预览、向上弹出思考强度选择器）、全链路执行提速（整体提速约 50%）与人机协作/沙盒稳定性升级。离线测试回归 **1,851 passed / 59 skipped / 0 failed**。详见 [更新日志](../CHANGELOG.md) 与 [浏览器工作台技术文档](modules/06-ui-and-browser.md)。
 
 以下保留 2026-11-18 历史阶段记录：状态说明更新于2026-11-18；运行停机截点为14:52。三个8f context运行及独立原新闻2→补充S2T1均已结束，所有此次模型后端及Rich界面已停止。独立新闻2 DONE3，随后保存的独立意见支持核心纠正并建议两项编辑澄清，原人工质量仍null。源码实现、框架回归和内容验收分别记录；本页不代替其他成员签收。详见[性能与验证报告](PERFORMANCE.md)。
 

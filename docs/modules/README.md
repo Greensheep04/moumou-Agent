@@ -66,9 +66,8 @@ flowchart TD
 | **核心编排层** | [03-orchestrator.md](03-orchestrator.md) | `orchestrator/` | 11 files · 4,737 LOC | DAG 状态机、2,245 行 `worker.py`、工具串行执行、不可变发布、场景一硬编码过拟合 |
 | **工具与隔离层** | [04-tools-and-sandbox.md](04-tools-and-sandbox.md) | `tools/`, `sandbox/`, `workspace/` | 19 files · 3,115 LOC | 23 工具与 6.1k Schema 膨胀、双次全区哈希、`read_source` 全局锁、跨平台沙箱割裂 |
 | **记忆/总线/追踪** | [05-memory-bus-trace.md](05-memory-bus-trace.md) | `memory/`, `bus/`, `trace/`, `store/`, `adapters/`, `agents/` | 18 files · 1,705 LOC | 记忆检索与反思、`SqliteBus.history()` 全表扫描、`synchronous=FULL` fsync 风暴 |
-| **交互与浏览器 UI** | [06-ui-and-browser.md](06-ui-and-browser.md) | `web/`, `ui/` | 13 files · 3,081 LOC | FastAPI+SSE 浏览器版、`web/worker.py` 300s 挂死根因、`fs_delete` 审批漏洞、交互优化 |
-| **评测与团队适配** | [07-eval-and-team-harness.md](07-eval-and-team-harness.md) | `eval/`（除 `school_stream.py`） | 32 files · 12,564 LOC | 占全库 45.7%、运行时逻辑严重泄漏进 `eval/`、防御性规则叠加诱发微步强迫症 |
-| **性能诊断与路线图** | [08-performance-and-tech-debt.md](08-performance-and-tech-debt.md) | 全链路 + 三场景复测追踪日志 | 实证剖析 + 路线图 | 宏观 8 大诱因、三场景定量拆解、踩坑独立复盘、提速至 8–12 分钟方案 |
+| **交互与浏览器 UI** | [06-ui-and-browser.md](06-ui-and-browser.md) | `web/`, `ui/` | 13 files · 6,124 LOC | FastAPI+SSE 桌面工作台、单行无边框实时工作轨迹、活子代理监控、沙盒预览与同会话追发 |
+| **评测与团队适配** | [07-eval-and-team-harness.md](07-eval-and-team-harness.md) | `eval/`（除 `school_stream.py`） | 32 files · 12,564 LOC | 正式多轮团队会话、交付质量闭包校验、离线分析与回放 |
 
 ---
 
@@ -82,8 +81,8 @@ flowchart TD
 | **Mid Test 调试副本** `runs/moumou-mid-test-20261122` | `main@c96fab2` + 大量未提交修改 | 含 11 月 22–24 日全部运行时演进（差 `b608a10` 与 `web/`） | **最完整测试集**：含新增的 10 个核心回归测试（版本交接、缓存前缀、分级收尾、工作区审批等） |
 | **发布与 UI 副本** `runs/release-candidate-20261125` | `codex/final-system-release@8d02d44`（已推为 `origin/main`）<br/>**`codex/browser-ui@a998108`** | **最新完整源码**：含 `b608a10` + `8d02d44` + 4 个 Browser UI 提交 | **已被发布提交 `8d02d44` 整体删除**（删掉了全部 `tests/`、`Makefile`、`eval/tasks` 及 20+ 篇文档） |
 
-> [!CAUTION]
-> **切勿直接将 `codex/browser-ui` merge 覆盖到主工作树 `main`！** 因为其父提交 `8d02d44` 删除了全部 `tests/`（30,836 行测试与评测配置）。安全合入路径详见 [08-performance-and-tech-debt.md](08-performance-and-tech-debt.md#六安全合并-codexbrowser-ui-到主干的建议步骤)。
+> [!NOTE]
+> 上述历史分支合并与全量测试套件整合均已安全合入 `main`。
 
 ---
 

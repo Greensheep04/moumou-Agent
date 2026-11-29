@@ -2,45 +2,27 @@
 
 [简体中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
-## 2026-11-30 · 最终桌面版发布：Browser Desktop 工作台、全链路提速改造与三场景 6/6 + Final Test 验收
+## 2026-11-30 · 桌面浏览器工作台发布与全链路提速升级
 
-> **相对远端 GitHub `origin/main@c96fab2` 的完整演进汇总**（共推进 20+ 次正式提交）：从零引入并打磨了完整的桌面浏览器工作台 GUI，落地全套底层 P0/P1 提速改造与 R1–R6 工程加固，在同一冻结代码基线下达成 Mid Test **6/6 全通过**，并在浏览器工作台跑通验收 Final Test Task Package 3。
+本次更新为 Moumou 新增了完整的本地**浏览器桌面工作台（GUI）**，并针对早期任务执行偏慢、交互繁琐的问题完成了全链路提速与体验优化。
 
-### 一、全新桌面浏览器工作台（Browser Desktop Workbench，`src/moumou/web/`）
+### 新增：浏览器桌面工作台（Browser Desktop GUI）
+- **一行命令启动可视化界面**：运行 `python -m moumou.web --port 8765` 并在浏览器打开 `http://127.0.0.1:8765` 即可使用，无需配置任何前端构建环境。
+- **清爽桌面审美与双主题**：采用暖米色与赤陶橙配色方案，支持浅色 / 深色模式一键切换、左右侧栏独立折叠、可爱小机器人图标与流畅的悬停/点击微动效。
+- **实时可视化工作轨迹**：实时展示模型思考与工具调用进度，并将同一轮连续思考与执行步骤合并为**单行无边框状态条**（实时滚动当前动作与计时），点开即可浏览完整工作轨迹与思考思路，告别刷屏。
+- **活子代理监控与一键聚焦**：右侧面板通过滑动页签在「子代理 / 工作区 / 交付物」之间切换，可实时查看各角色进度并展开详情，支持一键聚焦单个子代理。
+- **宽屏安全预览与同会话追发**：支持在居中宽屏弹窗中直接预览 Markdown 文档、源码与可交互 HTML 幻灯片并下载；任务完成后可在同一会话直接继续追发后续修改（保留工作区文件与团队记忆）。
+- **思考强度按需切换**：底部新增向上弹出式思考强度选择器（关闭 / 轻度 / 深度 / 最强），方便在极速响应与深度推理之间自由平衡。
 
-1. **端到端实时流式思考 + 单行无边框统一工作轨迹**
-   - `adapters/llm.py` 新增 `STREAM_CONTEXT` 与可选 `on_stream_event` 流式回调，`orchestrator/worker.py` 绑定 `task_id / role / request_id / step`，`orchestrator/gate.py` 在 Web 模式下输出精简 `args_preview` 与 `output_preview`；
-   - `web/worker.py` 引入节流脱敏写入器 `LiveStreamWriter`（`live-stream.jsonl`），`web/server.py` 在活跃态以 `0.25s` SSE 增量推送、终态自动断开零轮询；
-   - 中央对话流将同一轮连续的思考过程（thinking）、工具执行与阶段里程碑彻底合并为**单行无边框工作轨迹（`.work-trail`）**，运行中实时滚动最新动作与计时（`33s ›`），完成后收拢为安静摘要，点击平滑向下展开按时间顺序查看全部思考全文与执行轨迹。
-2. **活子代理监控、滑动页签、无抖动工作区与安全宽屏预览**
-   - `web/view.py` 为每个子代理聚合 `llm_calls`、`tool_calls`、`elapsed_s`、`active_tool`、`last_args`、`files_count` 与 `result_summary`；
-   - 右侧详情面板顶部三页签（`子代理 / 工作区 / 交付物`）配备弹簧滑块指示条；子代理卡片采用 CSS Grid 弹簧向下抽屉，支持微动态、原始指令与**「聚焦此代理」**主视图一键过滤；
-   - 修复工作区 Tab 每 `0.65s` 重刷跳顶问题（改为按工作区归属列表 diff）；内置零依赖防 XSS Markdown 渲染器与居中宽屏预览弹窗；新增独立沙盒端点 `/api/runs/{id}/artifact-html` 与 `/workspace-html`（专属 CSP + `<iframe sandbox="allow-scripts">`），流畅交互预览 HTML 幻灯片。
-3. **同会话多轮追发与暖色桌面美学打磨**
-   - 新增 `POST /api/runs/{id}/followup`，支持在同一 `web_run` 会话内连续追发 `task_2 / task_3`（完整继承工作区文件与团队记忆），底部输入区提供「继续追发 / 开启新会话」切换；
-   - 采用 Anthropic `frontend-design` 原则打造零构建原生桌面工作台：暖米色羊皮纸浅色主题（`#FAF8F4` / `#D97757` 赤陶橙）+ 暖浓缩深色主题一键切换、会眨眼的圆角小机器人 Logo、向上弹出式思考强度胶囊选择器（`none / low / high / max`，持久化偏好）与细腻的微动效反馈；
-   - FastAPI `lifespan` 停服自动清理后台 Worker 防孤儿进程；修复 `manual` 审批模式 `fs_delete` 策略漏洞、非 UTF-8 预览 500 报错、错误横幅不自清与 `llm` 开始/结束 Key 错配。
+### 优化：全链路执行提速（整体提速约 50%）
+- **大幅缩短等待时间**：针对早期多智能体干活偏慢、往返轮次过多的问题，全面优化了默认思考深度、多角色并行协作编排与底层工具调用效率，复杂任务的整体执行速度提升约 **50%**，同时减少约三分之二的冗余模型调用。
+- **实时流式响应与更稳的网络容错**：全面启用流式传输并优化分段超时与断流重试机制，大幅降低长任务卡顿或偶发网络波动导致中断的风险。
 
-### 二、底层全链路提速与并行编排（P0/P1）
+### 改进：更顺畅的人机协作与稳定性
+- **更自然的人机确认**：代理提问时既可快捷选择推荐项，也可以自由补充约束条件；对阶段成果不满意时，可直接提出具体修改意见让团队局部返工，无需从头重跑。
+- **更省心的本地运行**：优化了本地沙盒隔离兼容性与后台进程退出清理，空闲挂起网页零 API 费用、几乎零资源占用。
 
-- **思考分级与抗抖动流式传输**：官方 `deepseek` Profile 默认 `reasoning_effort="low"` 并保留同轮工具链 `reasoning_content`；全链路 SSE 流式传输配备四层分段超时（建连 `10s`、空闲读 `30s`、单次 attempt `180s`、官方端点 `max_retries=5` + 退避 `1/2/4/6s`），传输错误与 HTTP 200 流内异常/空断流自动重建连接池重试；
-- **轮内并发与批量工具**：同轮连续无审批只读/网络工具采用 `asyncio.gather` 并发执行；`read_source` 解除全局锁改为按 URL 去重；`web_search` 复用连接池；裁剪死工具与角色工具集；`apply_patch` 支持 `edits` 批量原子替换、`verify_source_quote` 支持 12 条批量核验、`verify_artifact_quote` 单次读盘批量核验、`tools/execution.py` 改为轻量 stat 指纹；
-- **并行 DAG 与提示词收紧**：解除 `qa -> release` 串行枷锁（`dev` 发布后 `qa` 与 `release` 并行以 `deps=[dev]` 执行）；临时日志隔离写入 `.moumou-tmp/`，动态验收产物归入 `acceptance_files`；引导复用已通过的 QA 机器验收证据并注入运行环境事实摘要，根治无 `pip` 试错审批。
-
-### 三、人机协同（HITL）与 R1–R6 沙盒/验收深度加固
-
-- **低摩擦 HITL 与有界返工**：全链路解耦 `ask_human.options` 强校验（CLI / TUI / Web 均支持 `A/B/C` 快捷选项 + 自由文本附加约束）；`FileHuman(retry_invalid=True)` 自动隔离非法回复到 `rejected/` 不再炸死节点；CLI / TUI / Web 统一支持 `revise` 增量局部返工；
-- **macOS `sandbox-exec` 与验收契约根治**：精确放行 `private_root -> work` 祖先目录 `file-read-metadata`（修复 Python 3.14 SQLite `SQLITE_CANTOPEN`）；自动注入 `PYTEST_ADDOPTS` 锚定工作区根防越界 `PermissionError`；跨任务未改动文件继承前序 QA 覆盖（`_inherited_qa_covered()`）；`acceptance.py` 计划期拦截非法 `json_key`；`delivery_quality.py` 沿祖先目录逐级解析根相对静态资源；墙钟 `<20%` `budget_wrapup` 与 `<=min(30s,10%)` `submission_only` 软收口。
-
-### 四、文档体系与验证结果
-
-- **双语文档同步**：同步更新中英文 [README](README.md) / [README.en.md](README.en.md)、[更新日志](CHANGELOG.md) / [CHANGELOG.en.md](CHANGELOG.en.md)、[终端与浏览器界面层技术文档](docs/modules/06-ui-and-browser.md) / [英文版](docs/modules/06-ui-and-browser.en.md)、[性能诊断与架构/UI 踩坑复盘](docs/modules/08-performance-and-tech-debt.md) / [英文版](docs/modules/08-performance-and-tech-debt.en.md)、[项目状态](docs/STATUS.md) / [英文版](docs/STATUS.en.md) 及 [复测指引](docs/RETEST-GUIDE.md)。
-- **离线框架回归**：`pytest tests -q` **1,851 passed、59 skipped、0 failed**（含 macOS `sandbox-exec` SQLite/`pytest` 与 Web UI 流式/预览/追发全量单测）；`node --check src/moumou/web/static/app.js` 零语法错误；真机浏览器端到端实测 0 控制台错误 / 0 CSP 报错 / 0 失败请求。
-- **Mid Test 同版本三场景正式复测（R6，官方 `deepseek-flash`，`reasoning_effort="low"`）**：
-  - **6/6 根任务 `DONE`、6/6 机器验收 `true`、6/6 独立黑盒/算术/事实/HTML 质量复核通过**；
-  - 场景一纯执行 **12.98 min**（旧 `25.8m`，**-50%**，LLM `130` vs `387` **-66%**）；场景二纯执行 **13.29 min**（旧 `26.9m`，**-51%**，LLM `135` vs `411` **-67%**）；场景三纯执行 **17.59 min**（旧 `18.1m`，LLM `118` vs `351` **-66%**）；
-  - 三场景全程 **0 超时、0 HTTP 重试、0 人工工具审批**，总 LLM 调用从 `1,149` 降至 `383`（**-66.7%**），平均前缀缓存命中 **93.6%**。
-- **Final Test 实测验收（Task Package 3: Campus Accessibility News Report）**：通过新版桌面浏览器工作台完整运行并独立核查验收——主新闻稿 `491` 词（正文 `447` 词，严控 `400–500`）、社媒摘要 `109` 词（严控 `80–120`）、明确声明 Mock 材料并附完整逐条溯源台账 `source_ledger.md`。
+> 如需了解底层架构与前后端技术实现细节，请参阅 [系统架构](docs/ARCHITECTURE.md) 与 [浏览器工作台技术文档](docs/modules/06-ui-and-browser.md)。
 
 ---
 

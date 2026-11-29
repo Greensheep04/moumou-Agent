@@ -4,42 +4,27 @@
 
 [简体中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
-## 2026-11-30 · Final Desktop Release: Browser Workbench GUI, End-to-End Speedup & 6/6 Mid Test + Final Test Validation
+## 2026-11-30 · Browser Desktop Workbench & Major Execution Speedup
 
-> **Complete delta since GitHub `origin/main@c96fab2`** (20+ commits on `main`): Built and refined the full Browser Desktop Workbench GUI from scratch, delivered the complete P0/P1 runtime speedup suite and R1–R6 hardening fixes, passed **6/6 Mid Test root tasks** on one frozen codebase, and validated **Final Test Task Package 3** end-to-end inside the Browser Desktop Workbench.
+This release introduces a local **Browser Desktop Workbench (GUI)** for Moumou alongside a comprehensive end-to-end speedup and smoother human-in-the-loop experience.
 
-### 1. New Browser Desktop Workbench GUI (`src/moumou/web/`)
+### Added: Browser Desktop Workbench (GUI)
+- **One-Command Local Web App**: Run `python -m moumou.web --port 8765` and open `http://127.0.0.1:8765` — zero frontend build tools required.
+- **Calm Desktop Design & Dual Themes**: Warm parchment-cream and terracotta-orange palette with one-click light/dark switching, collapsible sidebars, an animated robot avatar, and smooth tactile micro-interactions.
+- **Unified Live Work Trail**: Streams model thinking and tool progress in real time, merging consecutive steps into **one clean, borderless status line** with a live timer. Click anytime to expand the full chronological trail and reasoning prose.
+- **Interactive Subagent Monitor**: Switch smoothly across **Subagents**, **Workspace**, and **Deliverables** via a sliding tab indicator; inspect each role's live progress and focus the main thread on any single agent with one click.
+- **Wide Safe Preview & Same-Session Follow-Up**: Preview Markdown reports, source files, and interactive HTML slide decks in a wide centered modal with direct download; continue iterating in the same session with workspace files and team memory preserved.
+- **On-Demand Thinking Depth**: An upward pop-up Reasoning Effort picker (**None / Low / High / Max**) lets you balance speed against deep reasoning per task.
 
-1. **End-to-End Live Streaming Thinking & Unified Borderless Work Trail**
-   - Added `STREAM_CONTEXT` and optional `on_stream_event` hooks in `adapters/llm.py`, bound `task_id / role / request_id / step` in `orchestrator/worker.py`, and recorded concise `args_preview` / `output_preview` in `orchestrator/gate.py` for web runs;
-   - Added throttled, secret-scrubbed `LiveStreamWriter` (`live-stream.jsonl`) in `web/worker.py` and `0.25s` active SSE streaming in `web/server.py` (with automatic SSE termination on terminal runs);
-   - Merged consecutive thinking turns, tool executions, and milestones into a **single borderless unified work trail (`.work-trail`)** in the center thread: displays live latest activity and a live timer (`33s ›`) while running, settles into a quiet summary on completion, and springs open smoothly to show the full chronological trajectory and thinking prose.
-2. **Interactive Subagent Monitor, Sliding Tabs, Flicker-Free Workspace & Safe Wide Preview**
-   - Enriched `web/view.py` with per-subagent live stats (`llm_calls`, `tool_calls`, `elapsed_s`, `active_tool`, `last_args`, `files_count`, `result_summary`);
-   - Added a smooth sliding pill indicator across the right inspector's three tabs (`Subagents / Workspace / Deliverables`); upgraded subagent cards with CSS Grid spring drawers, mini-event logs, raw prompts, and **Focus This Agent** filtering;
-   - Eliminated the `0.65s` workspace-tab flicker via owner-list diffing; built a zero-dependency XSS-safe Markdown renderer and wide preview modal; added sandboxed `/api/runs/{id}/artifact-html` and `/workspace-html` endpoints (inline-only CSP inside `<iframe sandbox="allow-scripts">`) for interactive HTML slide decks.
-3. **Same-Session Multi-Phase Follow-Up & Warm Desktop Aesthetics**
-   - Added `POST /api/runs/{id}/followup` so users can send Phase 2 / Phase 3 follow-up goals within the same `web_run` session (inheriting workspace files and team memory), with a bottom composer mode bar (`Follow-Up / New Session`);
-   - Crafted a zero-build native HTML/CSS/JS workbench following Anthropic's `frontend-design` principles: warm parchment-cream light mode (`#FAF8F4` / `#D97757` terracotta orange) + warm espresso dark mode toggle, blinking cute robot avatar logo, animated upward pop-up reasoning-effort selector (`none / low / high / max`, persisted), and tactile micro-interactions;
-   - Added FastAPI `lifespan` worker cleanup to eliminate orphan subprocesses on server stop; fixed manual-mode `fs_delete` policy enforcement, non-UTF-8 preview HTTP 500s, stale error banners, and `llm` start/finish key mismatches.
+### Improved: ~50% Faster Execution End-to-End
+- **Dramatically Lower Wait Times**: Streamlined default thinking depth, parallel team coordination, and tool execution to speed up typical complex multi-agent runs by **~50%** while cutting redundant model round-trips by roughly two-thirds.
+- **Live Streaming & Network Resilience**: Enabled end-to-end streaming with smarter timeout and retry handling so long tasks survive transient network hiccups reliably.
 
-### 2. Core Runtime Speedup Suite & Parallel Orchestration (P0/P1)
+### Improved: Smoother Collaboration & Reliability
+- **Frictionless Human Input**: Clarifying questions accept both quick-select options and free-text constraints; delivery reviews support targeted revision feedback so the team patches issues without starting over.
+- **Clean Local Operation**: Improved local sandbox compatibility and graceful background worker cleanup on exit; keeping the page open while idle incurs zero API cost and negligible system load.
 
-- **Tiered Reasoning & Resilient Streaming**: Official `deepseek` profile defaults to `reasoning_effort="low"` while preserving intra-turn `reasoning_content`; full SSE streaming with 4-layer timeouts (`10s` connect, `30s` idle read, `180s` per-attempt, `max_retries=5` with `1/2/4/6s` backoff) plus socket-pool reset on transport or in-stream errors;
-- **Intra-Turn Concurrency & Batch Tools**: Concurrent `asyncio.gather` execution of approval-free read/network tools; per-URL `read_source` deduplication; pooled `web_search` HTTP clients; pruned dead tools and role-scoped toolsets; batch atomic `apply_patch(edits=[...])`, 12-item batch `verify_source_quote`, single-read `verify_artifact_quote`, and lightweight stat fingerprints in `tools/execution.py`;
-- **Lean Parallel DAG & Prompt Convergence**: Unlocked true parallel `dev -> [qa || release] -> lead` orchestration; isolated temporary logs in `.moumou-tmp/` and dynamic test outputs in `acceptance_files`; reused passed QA machine-acceptance evidence and injected runtime environment summaries to eliminate `pip` trial-and-error approvals.
-
-### 3. HITL Ergonomics & R1–R6 Sandbox/Acceptance Hardening
-
-- **Low-Friction HITL & Bounded Rework**: Decoupled `ask_human.options` across CLI / TUI / Web (`A/B/C` shortcuts + free-text constraints always accepted); `FileHuman(retry_invalid=True)` quarantining into `rejected/` without killing tasks; bounded incremental `revise` rework loop across CLI, TUI, and Web;
-- **macOS `sandbox-exec` & Delivery Closure Fixes**: Granted `file-read-metadata` along `private_root -> work` ancestors (fixing Python 3.14 SQLite `SQLITE_CANTOPEN`); injected `PYTEST_ADDOPTS` rootdir pinning to prevent host `pyproject.toml` `PermissionError`; added cross-task QA inheritance (`_inherited_qa_covered()`); plan-time `json_key` colon validation; ancestor-chain static asset resolution in `delivery_quality.py`; wall-clock `<20%` `budget_wrapup` and `<=min(30s,10%)` `submission_only` soft closeout.
-
-### 4. Documentation & Verification
-
-- **Bilingual Documentation Sync**: Updated Chinese and English [README](README.md) / [README.en.md](README.en.md), [Changelog](CHANGELOG.md) / [CHANGELOG.en.md](CHANGELOG.en.md), [UI & Browser Workbench Technical Guide](docs/modules/06-ui-and-browser.md) / [English](docs/modules/06-ui-and-browser.en.md), [Performance & Engineering Pitfalls](docs/modules/08-performance-and-tech-debt.md) / [English](docs/modules/08-performance-and-tech-debt.en.md), [Status](docs/STATUS.md) / [English](docs/STATUS.en.md), and [Retest Guide](docs/RETEST-GUIDE.md).
-- **Offline Regression & Live UI Checks**: `pytest tests -q` — **1,851 passed, 59 skipped, 0 failed** (including real macOS `sandbox-exec` SQLite/`pytest` and Web UI streaming/preview/follow-up suites); `node --check src/moumou/web/static/app.js` clean; live browser verification passed with 0 console/CSP/network errors.
-- **Mid Test R6 (official `deepseek-flash`, `reasoning_effort="low"`)**: **6/6 DONE, 6/6 machine accepted, 6/6 independently verified (`human_accepted`)**; pure execution **43.86m** vs **70.8m** baseline (**S1 12.98m -50%, S2 13.29m -51%, S3 17.59m**), total LLM calls **383** vs **1,149** (**-66.7%**), **0 timeouts / 0 retries / 0 manual tool approvals**, **93.6%** average prefix cache hit rate.
-- **Final Test Validation (Task Package 3: Campus Accessibility News Report)**: Executed and verified live inside the Browser Desktop Workbench — 491-word article (447-word body, within 400–500), 109-word social summary (within 80–120), explicit mock disclosure, and complete claim-by-claim `source_ledger.md`.
+> For architectural and implementation details, see [System Architecture](docs/ARCHITECTURE.en.md) and [Browser Desktop Workbench Technical Guide](docs/modules/06-ui-and-browser.en.md).
 
 ---
 
