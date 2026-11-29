@@ -52,7 +52,8 @@ const state = {
   lastWorkspaceOwners: "",
   lastResultsKey: "",
   lastPhasesKey: "",
-  executionDetails: null,
+  activeTrail: null,
+  trails: [],
   lastProgress: "",
   stopRequested: false,
   focusTask: null,
@@ -104,6 +105,15 @@ function formatDuration(seconds) {
   const m = Math.floor(s / 60);
   const rem = s % 60;
   return rem ? `${m} 分 ${rem} 秒` : `${m} 分`;
+}
+
+function formatCompactDuration(seconds) {
+  if (seconds === null || seconds === undefined || Number.isNaN(seconds)) return "";
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem ? `${m}m ${rem}s` : `${m}m`;
 }
 
 function formatBytes(bytes) {
@@ -354,7 +364,7 @@ function resetRun(id, scenario = "") {
   Object.assign(state, {
     id, scenario, stream: null, snapshot: null, pendingKey: "",
     lastDetailKey: "", lastWorkspaceOwners: "", lastResultsKey: "", lastPhasesKey: "",
-    workspace: null, path: "", executionDetails: null, lastProgress: "",
+    workspace: null, path: "", activeTrail: null, trails: [], lastProgress: "",
     stopRequested: false, focusTask: null, composerMode: "followup",
   });
   state.events.clear();
@@ -417,67 +427,163 @@ async function selectRun(id, scenario = "") {
   }
 }
 
+/* ======================== Unified Borderless Work Trail ======================== */
+
+function eventTimestampMs(event) {
+  const raw = event?.start || event?.at;
+  if (!raw) return Date.now();
+  const ts = new Date(raw).getTime();
+  return Number.isNaN(ts) ? Date.now() : ts;
+}
+
+function ensureWorkTrail(parent, event) {
+  if (state.activeTrail) return state.activeTrail;
+  const startedAt = eventTimestampMs(event);
+  const el = node("div", undefined, "work-trail is-active");
+  const toggle = node("button", undefined, "work-trail-toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", "false");
+  const dot = node("span", "", "trail-live-dot");
+  const headline = node("span", "正在处理…", "work-trail-headline");
+  const duration = node("span", "", "work-trail-duration");
+  const chev = chevronSvg();
+  chev.classList.add("work-trail-chevron");
+  toggle.append(dot, headline, duration, chev);
+
+  const drawer = node("div", undefined, "work-trail-drawer");
+  const drawerInner = node("div", undefined, "work-trail-drawer-inner");
+  const list = node("div", undefined, "work-trail-list");
+  drawerInner.append(list);
+  drawer.append(drawerInner);
+  el.append(toggle, drawer);
+
+  toggle.addEventListener("click", () => {
+    const open = el.classList.toggle("is-open");
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+
+  const trail = {
+    el, toggle, dot, headline, duration, list,
+    startedAt, lastAt: startedAt,
+    thinkCount: 0, stepCount: 0,
+    liveHeadline: "",
+    active: true,
+  };
+  state.activeTrail = trail;
+  state.trails.push(trail);
+  (parent || $("activity")).append(el);
+  return trail;
+}
+
+function updateTrailTiming(trail, nowMs = Date.now()) {
+  if (!trail) return;
+  const endMs = trail.active ? Math.max(nowMs, trail.startedAt) : Math.max(trail.lastAt, trail.startedAt);
+  const sec = Math.max(0, Math.round((endMs - trail.startedAt) / 1000));
+  trail.duration.textContent = sec > 0 ? formatCompactDuration(sec) : (trail.active ? "0s" : "");
+}
+
+function setTrailHeadline(trail, text, event) {
+  if (!trail) return;
+  const ts = eventTimestampMs(event);
+  if (ts > trail.lastAt) trail.lastAt = ts;
+  if (text) {
+    trail.liveHeadline = text;
+    if (trail.active) {
+      trail.headline.textContent = text;
+      trail.headline.title = text;
+    }
+  }
+  updateTrailTiming(trail);
+}
+
+function settleTrailSummary(trail) {
+  if (!trail) return;
+  const parts = [];
+  if (trail.thinkCount) parts.push(`思考 ${trail.thinkCount} 轮`);
+  if (trail.stepCount) parts.push(`执行 ${trail.stepCount} 步`);
+  const summary = parts.length ? parts.join(" · ") : (trail.liveHeadline || "已完成处理");
+  trail.headline.textContent = summary;
+  trail.headline.title = trail.liveHeadline || summary;
+  updateTrailTiming(trail);
+}
+
+function closeActiveTrail() {
+  const trail = state.activeTrail;
+  if (!trail) return;
+  trail.active = false;
+  trail.el.classList.remove("is-active");
+  settleTrailSummary(trail);
+  state.activeTrail = null;
+}
+
+function updateActiveTrailTiming() {
+  if (state.activeTrail && state.activeTrail.active) {
+    updateTrailTiming(state.activeTrail, Date.now());
+  }
+}
+
 /* ======================== Live Streaming Thinking & Content ======================== */
 
 function getOrCreateLiveTurn(event, snapshot) {
   const reqId = event.request_id || `${event.task}:${event.step || "live"}`;
   let turn = state.liveTurns.get(reqId);
   if (turn) return turn;
-  const wrap = node("div", undefined, "stream-turn");
-  wrap.dataset.task = event.task || "";
-  wrap.dataset.requestId = reqId;
-  if (state.focusTask && event.task && event.task !== state.focusTask) {
-    wrap.hidden = true;
-  }
   const roleName = eventRoleName(event, snapshot?.tasks);
   turn = {
     reqId, task: event.task || "", roleName,
-    wrap, thinkingBox: null, thinkingBody: null, thinkingSnippet: null, thinkingText: "",
-    contentCard: null, contentBody: null, contentText: "", cursor: null,
+    thinkingItem: null, thinkingLabel: null, thinkingBody: null, thinkingText: "",
+    contentWrap: null, contentCard: null, contentBody: null, contentText: "", cursor: null,
     done: false,
   };
   state.liveTurns.set(reqId, turn);
-  $("live-stream").append(wrap);
   return turn;
 }
 
-function handleStreamEvent(event, snapshot) {
+function handleStreamEvent(event, snapshot, fragment) {
   const turn = getOrCreateLiveTurn(event, snapshot);
   if (event.channel === "reasoning" && event.delta) {
-    if (!turn.thinkingBox) {
-      const box = node("details", undefined, "thinking-box active");
-      const summary = node("summary", undefined, "thinking-summary");
-      const dot = node("span", "", "pulse-dot");
-      const label = node("strong", `${turn.roleName} · 思考中`);
-      const snippet = node("span", "", "thinking-snippet");
-      summary.append(chevronSvg(), dot, label, snippet);
-      const body = node("div", "", "thinking-body");
-      box.append(summary, body);
-      turn.wrap.prepend(box);
-      turn.thinkingBox = box;
-      turn.thinkingSummaryLabel = label;
-      turn.thinkingDot = dot;
-      turn.thinkingSnippet = snippet;
+    const trail = ensureWorkTrail(fragment, event);
+    if (!turn.thinkingItem) {
+      const item = node("div", undefined, "trail-item trail-thinking is-live");
+      item.dataset.task = turn.task;
+      if (state.focusTask && turn.task && turn.task !== state.focusTask) item.hidden = true;
+      const head = node("div", undefined, "trail-thinking-head");
+      const label = node("span", `${turn.roleName} · 思考思路`, "trail-thinking-label");
+      const meta = node("span", "思考中…", "trail-thinking-meta");
+      head.append(label, meta);
+      const body = node("div", "", "trail-thinking-body");
+      item.append(head, body);
+      trail.list.append(item);
+      trail.thinkCount += 1;
+      turn.thinkingItem = item;
+      turn.thinkingLabel = meta;
       turn.thinkingBody = body;
     }
     turn.thinkingText += event.delta;
     turn.thinkingBody.textContent = turn.thinkingText;
-    const tail = turn.thinkingText.trim().split(/\n+/).pop() || "";
-    turn.thinkingSnippet.textContent = tail.slice(-100);
-    if (turn.thinkingBox.open) {
+    if (trail.el.classList.contains("is-open")) {
       turn.thinkingBody.scrollTop = turn.thinkingBody.scrollHeight;
     }
+    const tail = turn.thinkingText.trim().split(/\n+/).pop() || "";
+    const shortTail = tail.length > 72 ? tail.slice(-72) : tail;
+    setTrailHeadline(trail, shortTail ? `${turn.roleName} · 思考中：${shortTail}` : `${turn.roleName} · 正在思考`, event);
     return;
   }
   if (event.channel === "content" && event.delta) {
     if (!turn.contentCard) {
+      closeActiveTrail();
+      const wrap = node("div", undefined, "stream-turn");
+      wrap.dataset.task = turn.task;
+      if (state.focusTask && turn.task && turn.task !== state.focusTask) wrap.hidden = true;
       const card = node("div", undefined, "stream-content-card");
       const head = node("div", undefined, "stream-role-tag");
       head.append(node("span", "", "status-dot running"), node("span", `${turn.roleName}${turn.task ? " · " + turn.task : ""}`));
       const body = node("div", "", "md-body");
       const cursor = node("span", "", "stream-cursor");
       card.append(head, body, cursor);
-      turn.wrap.append(card);
+      wrap.append(card);
+      (fragment || $("activity")).append(wrap);
+      turn.contentWrap = wrap;
       turn.contentCard = card;
       turn.contentBody = body;
       turn.cursor = cursor;
@@ -494,11 +600,10 @@ function handleStreamEvent(event, snapshot) {
 function finalizeLiveTurn(turn) {
   if (!turn || turn.done) return;
   turn.done = true;
-  if (turn.thinkingBox) {
-    turn.thinkingBox.classList.remove("active");
-    turn.thinkingDot?.remove();
-    if (turn.thinkingSummaryLabel) {
-      turn.thinkingSummaryLabel.textContent = `${turn.roleName} · 思考过程（${turn.thinkingText.length} 字）`;
+  if (turn.thinkingItem) {
+    turn.thinkingItem.classList.remove("is-live");
+    if (turn.thinkingLabel) {
+      turn.thinkingLabel.textContent = `${turn.thinkingText.length} 字`;
     }
   }
   if (turn.cursor) turn.cursor.remove();
@@ -506,13 +611,8 @@ function finalizeLiveTurn(turn) {
     turn.contentBody.innerHTML = renderMarkdownHtml(turn.contentText);
     const dot = turn.contentCard.querySelector(".status-dot");
     if (dot) dot.className = "status-dot success";
-  }
-  // Keep finalized turn inline in main activity stream so history stays chronological
-  if (turn.thinkingBox || (turn.contentCard && turn.contentText.trim())) {
-    $("activity").append(turn.wrap);
-    state.executionDetails = null;
-  } else {
-    turn.wrap.remove();
+  } else if (turn.contentWrap) {
+    turn.contentWrap.remove();
   }
 }
 
@@ -520,6 +620,7 @@ function finalizeAllLiveTurns() {
   for (const turn of state.liveTurns.values()) {
     finalizeLiveTurn(turn);
   }
+  closeActiveTrail();
 }
 
 /* ======================== Activity Log & Tool Cards ======================== */
@@ -549,9 +650,27 @@ function progressText(event, tasks) {
   return "";
 }
 
+function activityHeadline(event, tasks) {
+  const who = eventRoleName(event, tasks);
+  if (event.event === "tool_started" || event.event === "tool") {
+    const target = event.args_preview ? ` · ${event.args_preview}` : "";
+    return `${who} · ${toolLabel(event.tool)}${target}`;
+  }
+  if (event.event === "llm_request_started") {
+    return `${who} · 正在思考`;
+  }
+  if (event.event === "llm") {
+    return event.status === "error" ? `${who} · 模型请求出错` : `${who} · 完成一轮思考`;
+  }
+  const milestone = progressText(event, tasks);
+  if (milestone) return milestone;
+  return "";
+}
+
 function buildActivityRow(event, tasks) {
-  const row = node("div", undefined, "tool-row");
+  const row = node("div", undefined, "trail-item tool-row");
   row.dataset.task = event.task || "";
+  if (state.focusTask && event.task && event.task !== state.focusTask) row.hidden = true;
   const head = node("div", undefined, "tool-row-head");
   const main = node("div", undefined, "tool-row-main");
 
@@ -569,7 +688,7 @@ function buildActivityRow(event, tasks) {
     targetText = event.args_preview || event.tool || "";
     if (event.event === "tool_started") targetText = (targetText ? targetText + " · " : "") + "执行中…";
   } else if (isModel) {
-    badgeText = `${who} · 模型思考`;
+    badgeText = `${who} · 模型推理`;
     if (event.event === "llm_request_started") {
       targetText = `第 ${event.step || ""} 步请求中…`.trim();
     } else {
@@ -622,28 +741,15 @@ function recordExecution(event, tasks, fragment) {
     const updated = buildActivityRow(event, tasks);
     active.row.replaceWith(updated);
     activeOperations.delete(key);
+    if (active.trail) setTrailHeadline(active.trail, activityHeadline(event, tasks), event);
     return;
   }
-  if (!state.executionDetails || state.executionDetails.task !== (event.task || "")) {
-    const details = node("details", undefined, "execution-details");
-    details.dataset.task = event.task || "";
-    const summary = node("summary");
-    const label = node("span", "执行步骤");
-    summary.append(chevronSvg(), label);
-    const rows = node("div", undefined, "exec-rows");
-    details.append(summary, rows);
-    if (state.focusTask && event.task && event.task !== state.focusTask) {
-      details.hidden = true;
-    }
-    fragment.append(details);
-    state.executionDetails = {details, label, rows, count: 0, task: event.task || ""};
-  }
-  const group = state.executionDetails;
+  const trail = ensureWorkTrail(fragment, event);
   const row = buildActivityRow(event, tasks);
-  group.rows.append(row);
-  group.count += 1;
-  group.label.textContent = `执行步骤 · ${group.count} 项`;
-  if (isStart && key) activeOperations.set(key, {event, row});
+  trail.list.append(row);
+  trail.stepCount += 1;
+  setTrailHeadline(trail, activityHeadline(event, tasks), event);
+  if (isStart && key) activeOperations.set(key, {event, row, trail});
 }
 
 function pushMiniEvent(event, tasks) {
@@ -680,23 +786,27 @@ function addEvents(events, snapshot) {
     if (state.events.has(event.id)) continue;
     state.events.set(event.id, event);
     if (event.type === "stream") {
-      handleStreamEvent(event, snapshot);
+      handleStreamEvent(event, snapshot, fragment);
       continue;
     }
     if (event.type === "activity") {
       pushMiniEvent(event, snapshot.tasks);
+      if (event.event === "instructor_task_posted" && state.activeTrail) {
+        closeActiveTrail();
+      }
       const progress = progressText(event, snapshot.tasks);
       if (progress && state.lastProgress !== progress) {
-        state.executionDetails = null;
         state.lastProgress = progress;
-        const p = node("p", progress, "progress-milestone");
+        const trail = ensureWorkTrail(fragment, event);
+        const p = node("p", progress, "trail-item progress-milestone");
         p.dataset.task = event.task || "";
         if (state.focusTask && event.task && event.task !== state.focusTask) p.hidden = true;
-        fragment.append(p);
+        trail.list.append(p);
+        setTrailHeadline(trail, progress, event);
       }
       recordExecution(event, snapshot.tasks, fragment);
     } else {
-      state.executionDetails = null;
+      closeActiveTrail();
       const card = node("details", undefined, "human-event");
       const prefix = event.type === "request" ? "代理请求确认" : event.type === "answer" ? "你的答复" : "团队通知";
       const decisionLabel = {approve: "已批准", revise: "打回修改", reject: "已拒绝"}[event.response?.decision];
@@ -731,12 +841,12 @@ function setFocusTask(taskId) {
     $("focus-bar").hidden = true;
   }
   for (const el of $("activity").children) {
-    if (el.classList.contains("execution-details")) {
-      const rows = [...el.querySelectorAll(".tool-row")];
+    if (el.classList.contains("work-trail")) {
+      const items = [...el.querySelectorAll(".trail-item")];
       let visible = 0;
-      for (const r of rows) {
-        const match = !focused || !r.dataset.task || r.dataset.task === focused;
-        r.hidden = !match;
+      for (const item of items) {
+        const match = !focused || !item.dataset.task || item.dataset.task === focused;
+        item.hidden = !match;
         if (match) visible++;
       }
       el.hidden = Boolean(focused && visible === 0);
@@ -847,6 +957,7 @@ function render(snapshot) {
 }
 
 function liveStatus() {
+  updateActiveTrailTiming();
   const snapshot = state.snapshot;
   const status = snapshot?.status;
   const output = $("current-activity");

@@ -505,44 +505,115 @@ details[open] > summary .chevron { transform: rotate(90deg); }
   font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 5px;
 }
 
-/* Progress Milestones & Collapsible Execution Details */
+/* Unified Borderless Work Trail (Antigravity / Claude minimal disclosure) */
+.work-trail {
+  margin: 8px 0 12px;
+}
+
+.work-trail-toggle {
+  display: inline-flex; align-items: center; gap: 8px;
+  max-width: 100%;
+  padding: 5px 2px;
+  border: 0; border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 13.5px; font-weight: 460; line-height: 1.45;
+  text-align: left;
+  transition: color 150ms var(--ease-press), opacity 150ms ease, transform 140ms var(--ease-spring);
+}
+.work-trail-toggle:hover { color: var(--ink-primary); }
+.work-trail-toggle:hover .work-trail-chevron {
+  color: var(--ink-primary);
+  transform: translateX(2px);
+}
+.work-trail.is-open .work-trail-toggle:hover .work-trail-chevron {
+  transform: rotate(90deg);
+}
+.work-trail-toggle:active { transform: scale(0.99); }
+
+.trail-live-dot {
+  display: none;
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  background: var(--accent);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+.work-trail.is-active .trail-live-dot { display: inline-block; }
+
+.work-trail-headline {
+  min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.work-trail-duration {
+  color: var(--ink-muted);
+  font-size: 13px; font-variant-numeric: tabular-nums;
+  white-space: nowrap; flex-shrink: 0;
+}
+.work-trail-chevron {
+  color: var(--ink-muted); flex-shrink: 0;
+  transition: transform 220ms var(--ease-spring), color 150ms ease;
+}
+.work-trail.is-open .work-trail-chevron {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+
+.work-trail-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 270ms var(--ease-spring),
+    opacity 190ms var(--ease-press);
+}
+.work-trail.is-open .work-trail-drawer {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.work-trail-drawer-inner { min-height: 0; overflow: hidden; }
+
+.work-trail-list {
+  margin: 6px 0 6px 5px;
+  padding: 2px 0 4px 15px;
+  border-left: 1.5px solid var(--border);
+  display: flex; flex-direction: column; gap: 9px;
+  transform: translateY(-4px);
+  transition: transform 270ms var(--ease-spring);
+}
+.work-trail.is-open .work-trail-list { transform: translateY(0); }
+
+/* Thinking blocks inside unified borderless trail */
+.trail-thinking {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 2px 0;
+}
+.trail-thinking-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 12px; color: var(--ink-muted);
+}
+.trail-thinking-label { font-weight: 580; color: var(--ink-secondary); }
+.trail-thinking.is-live .trail-thinking-label { color: var(--accent); }
+.trail-thinking-meta { font-size: 11.5px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.trail-thinking-body {
+  font-size: 13px; line-height: 1.62; color: var(--ink-secondary);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 220px; overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* Progress Milestones & Tool Activity Rows inside unified borderless trail */
 .progress-milestone {
   display: flex; align-items: center; gap: 8px;
-  margin: 14px 0 6px; font-size: 13.5px; font-weight: 540; color: var(--ink-primary);
+  margin: 2px 0; font-size: 13px; font-weight: 540; color: var(--ink-primary);
 }
 .progress-milestone::before {
   content: ""; width: 6px; height: 6px; border-radius: 50%;
   background: var(--accent); flex-shrink: 0;
 }
 
-.execution-details {
-  margin: 4px 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-chrome);
-  overflow: hidden;
-}
-.execution-details > summary {
-  display: flex; align-items: center; gap: 7px;
-  padding: 7px 12px; font-size: 12.5px; color: var(--ink-secondary);
-  list-style: none; user-select: none;
-  transition: background-color 140ms var(--ease-press), color 140ms var(--ease-press);
-}
-.execution-details > summary::-webkit-details-marker { display: none; }
-.execution-details > summary:hover { background: var(--bg-subtle); color: var(--ink-primary); }
-
-.exec-rows {
-  border-top: 1px solid var(--border);
-  padding: 6px 10px 8px;
-  display: flex; flex-direction: column; gap: 4px;
-}
-
-/* Tool & Model Activity Cards inside execution group */
 .tool-row {
-  border-radius: 8px;
-  padding: 6px 8px;
-  background: var(--bg-canvas);
-  border: 1px solid var(--border);
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
   font-size: 12.5px;
 }
 .tool-row-head {
@@ -552,13 +623,13 @@ details[open] > summary .chevron { transform: rotate(90deg); }
   display: flex; align-items: baseline; gap: 7px; min-width: 0; flex-wrap: wrap;
 }
 .tool-badge {
-  font-size: 11.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px;
-  background: var(--bg-subtle); color: var(--ink-secondary); flex-shrink: 0;
+  font-size: 12px; font-weight: 560; padding: 0;
+  background: transparent; color: var(--ink-secondary); flex-shrink: 0;
 }
-.tool-badge.tool { background: var(--accent-soft); color: var(--accent); }
-.tool-badge.err { background: var(--status-error-soft); color: var(--status-error); }
+.tool-badge.tool { color: var(--accent); }
+.tool-badge.err { color: var(--status-error); }
 .tool-target {
-  font-family: var(--font-mono); font-size: 12px; color: var(--ink-primary);
+  font-family: var(--font-mono); font-size: 12px; color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
 .tool-time {
@@ -566,45 +637,17 @@ details[open] > summary .chevron { transform: rotate(90deg); }
   white-space: nowrap; flex-shrink: 0;
 }
 .tool-output {
-  margin: 6px 0 0; padding: 6px 8px; border-radius: 6px;
-  background: var(--bg-code); color: var(--ink-secondary);
+  margin: 4px 0 0; padding: 6px 9px; border-radius: 6px;
+  background: var(--bg-subtle); color: var(--ink-secondary);
   font: 11.5px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 140px; overflow: auto;
 }
 
-/* ======================== Live Streaming Thinking & Content ======================== */
+/* ======================== Live Streaming Assistant Content ======================== */
 
 .stream-turn {
-  margin: 12px 0;
+  margin: 10px 0;
   animation: fadeSlide 180ms var(--ease-spring);
-}
-.thinking-box {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-chrome);
-  margin-bottom: 8px;
-  overflow: hidden;
-}
-.thinking-box.active { border-color: rgba(37, 99, 235, 0.35); }
-.thinking-summary {
-  display: flex; align-items: center; gap: 8px;
-  padding: 8px 12px; font-size: 12.5px; color: var(--ink-secondary);
-  list-style: none; user-select: none;
-  transition: background-color 140ms var(--ease-press);
-}
-.thinking-summary::-webkit-details-marker { display: none; }
-.thinking-summary:hover { background: var(--bg-subtle); color: var(--ink-primary); }
-.thinking-snippet {
-  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: var(--ink-muted); font-size: 12px;
-}
-.thinking-body {
-  border-top: 1px solid var(--border);
-  padding: 10px 13px;
-  font-size: 13px; line-height: 1.6; color: var(--ink-secondary);
-  white-space: pre-wrap; overflow-wrap: anywhere;
-  max-height: 280px; overflow-y: auto;
-  background: var(--bg-canvas);
 }
 
 .stream-content-card {
