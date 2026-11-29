@@ -234,16 +234,21 @@ def _local_target(reference: _Reference, source: Path, jail: LocalJail) -> Path 
         if _is_secret(resolved.relative_to(jail.root).as_posix()):
             raise PermissionError("private_secret_reference")
         if not resolved.is_file() and source.parent != jail.root:
-            # Web apps commonly serve a subdirectory (e.g. web/, public/, static/) as
-            # HTTP webroot, so web/index.html references /styles.css -> web/styles.css.
-            sibling_path = (source.parent.relative_to(jail.root) / stripped).as_posix()
-            if _is_secret(sibling_path):
-                raise PermissionError("private_secret_reference")
-            sibling = jail.resolve_artifact(sibling_path)
-            if _is_secret(sibling.relative_to(jail.root).as_posix()):
-                raise PermissionError("private_secret_reference")
-            if sibling.is_file():
-                return sibling
+            # Web apps commonly serve a subdirectory (e.g. web/, app/, app/static/) as
+            # HTTP webroot or static mount, so web/index.html -> /styles.css resolves to
+            # web/styles.css and app/static/index.html -> /static/styles.css resolves to
+            # app/static/styles.css.
+            cursor = source.parent
+            while cursor != jail.root and cursor.is_relative_to(jail.root):
+                candidate_path = (cursor.relative_to(jail.root) / stripped).as_posix()
+                if _is_secret(candidate_path):
+                    raise PermissionError("private_secret_reference")
+                candidate = jail.resolve_artifact(candidate_path)
+                if _is_secret(candidate.relative_to(jail.root).as_posix()):
+                    raise PermissionError("private_secret_reference")
+                if candidate.is_file():
+                    return candidate
+                cursor = cursor.parent
         return resolved
     path = (source.parent.relative_to(jail.root) / relative).as_posix()
     if _is_secret(path):

@@ -1345,6 +1345,19 @@ def test_delivery_quality_resolves_subdir_webroot_assets(tmp_path):
         summary="ok", files=["web/index.html", "web/styles.css", "web/app.js"],
     ))
 
+    # Also resolves mounted static prefixes from nested package dirs (e.g. app/static/index.html -> /static/app.js)
+    (tmp_path / "app" / "static").mkdir(parents=True)
+    (tmp_path / "app" / "static" / "index.html").write_text(
+        '<link rel="stylesheet" href="/static/styles.css"><script src="/static/app.js"></script>\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "app" / "static" / "styles.css").write_text("body{}\n", encoding="utf-8")
+    (tmp_path / "app" / "static" / "app.js").write_text("console.log(2);\n", encoding="utf-8")
+    validate_delivery(root, tmp_path, TaskResult(
+        summary="ok nested static",
+        files=["app/static/index.html", "app/static/styles.css", "app/static/app.js"],
+    ))
+
     # Still rejects if web/app.js exists but is omitted from result.files
     with pytest.raises(DeliveryQualityError, match="undeclared_reference"):
         validate_delivery(root, tmp_path, TaskResult(
