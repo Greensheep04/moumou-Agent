@@ -627,6 +627,10 @@ async def run_suite(args, scenarios):
             "timeout_s": settings.timeout_s,
             "max_retries": 2 if llm_transport == "buffered" else None,
             "transport": llm_transport,
+            "stream": (
+                llm_transport == "stream"
+                or settings.base_url.startswith("https://api.deepseek.com")
+            ),
             "reasoning_effort": settings.reasoning_effort,
         },
         "environment": {"python": sys.version, "platform": platform.platform()},
@@ -1207,6 +1211,15 @@ def main(argv=None):
                             "model": args.llm_settings.model,
                             "base_url": args.llm_settings.base_url,
                             "timeout_s": args.llm_settings.timeout_s,
+                            "stream": (
+                                args.llm_transport == "stream"
+                                or args.llm_settings.base_url.startswith("https://api.deepseek.com")
+                            ),
+                            "reasoning_effort": (
+                                args.llm_reasoning_effort
+                                if args.llm_transport == "stream"
+                                else args.llm_settings.reasoning_effort
+                            ),
                         },
                         "llm_transport": args.llm_transport,
                         "llm_reasoning_effort": args.llm_reasoning_effort,

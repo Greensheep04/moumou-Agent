@@ -37,9 +37,13 @@
 
 ## 三、三场景复测执行步骤（同版本冻结源码）
 
-> **前置检查**：确保工作目录在主仓库根目录 `/Users/greensheep/Project/project-all/project-5202`，分支为 `integrate/browser-ui-baseline`，`.env` 中已配置 `DEEPSEEK_API_KEY_OFFICIAL` 与 `SERPAPI_API_KEY`。
+> **前置检查**：确保工作目录在主仓库根目录 `/Users/greensheep/Project/project-all/project-5202`，分支为 `integrate/browser-ui-baseline`。
+> **`.env` 密钥核对（重要）**：`.env` 已被 `.gitignore` 忽略，换工作树/新环境时根目录 `.env` 可能只含 HKGAI 网关密钥（`profile=deepseek` 故意不回退到 `DEEPSEEK_API_KEY`）。开跑前务必确认 `/Users/greensheep/Project/project-all/project-5202/.env` 中包含 `DEEPSEEK_API_KEY_OFFICIAL` 与 `SERPAPI_API_KEY`（如缺失，可从旧目录 `runs/moumou-mid-test-20261122/.env` 复制补齐；**切勿提交 `.env`**）：
+> ```zsh
+> grep -E '^(DEEPSEEK_API_KEY_OFFICIAL|SERPAPI_API_KEY)=' .env | sed 's/=.*/=<SET>/'
+> ```
 
-### 3.1 确认分支与源码指纹
+### 3.1 确认分支、源码指纹与实际生效模型参数
 
 ```zsh
 cd /Users/greensheep/Project/project-all/project-5202
@@ -49,10 +53,17 @@ PYTHONPATH=src .venv/bin/python -c \
   'from moumou.eval.artifacts import _code_version; print(_code_version()["source_sha256"])'
 ```
 
+- 预检 `--plan` 输出的 `preview.json` 与正式运行生成的 `test.json` 中，请以 **`model` 对象**为准核对实际生效参数：
+  - `model.profile == "deepseek"`、`model.model == "deepseek-flash"`
+  - `model.reasoning_effort == "low"`（顶层 `llm_reasoning_effort: null` 仅表示未传 CLI 覆盖参数）
+  - `model.stream == true`（顶层 `llm_transport: "buffered"` 仅回显 CLI 默认参数，官方 DeepSeek 端点会自动开启 SSE 流式）
+  - `model.timeout_s == 90.0`（空闲读超时 30s，总超时 90s）
+
 ### 3.2 逐场景运行命令（先加 `--plan` 干跑 2 秒确认配置，无误后去掉 `--plan` 正式跑）
 
 > 下面以 `SCENARIO=scenario_1` 为例；跑完后把 `SCENARIO` 改为 `scenario_2`、`scenario_3` 依次执行。
 > 如需对照极限速度档位，可在环境变量里额外加 `MOUMOU_DEEPSEEK_REASONING_EFFORT=none`（默认不传即为 `low`）。
+> 说明：`--execution-progress` 是**重复无进展命令拦截器**，不会往 stdout 打印进度条；实时进度通过 `active.json`、`trace.jsonl` 与 `human/pending/` 观察。
 
 ```zsh
 set -o pipefail
