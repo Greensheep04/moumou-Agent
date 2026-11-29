@@ -78,10 +78,21 @@ async def run_workspace_command(
     env["PYTHONNOUSERSITE"] = "1"
     base = json.dumps(str(private_root), ensure_ascii=False)
     work = json.dumps(str(jail.root), ensure_ascii=False)
+    # Allow stat/lstat/realpath metadata traversal ONLY on the exact ancestor directories
+    # between private_root and work so SQLite and cd work without exposing directory listings
+    # or any sibling files under private_root.
+    ancestors: list[str] = []
+    cursor = jail.root.parent
+    while cursor.is_relative_to(private_root):
+        ancestors.append(json.dumps(str(cursor), ensure_ascii=False))
+        if cursor == private_root:
+            break
+        cursor = cursor.parent
     rules = [
         "(version 1)",
         "(allow default)",
         f"(deny file-read* (subpath {base}))",
+        *(f"(allow file-read-metadata (literal {item}))" for item in ancestors),
         f"(allow file-read* (subpath {work}))",
         r'(deny file-read-data (regex #"/\.env($|\.)"))',
         "(deny file-write*)",

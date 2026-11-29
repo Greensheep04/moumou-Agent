@@ -625,7 +625,11 @@ async def run_suite(args, scenarios):
             "endpoint_host": urlsplit(settings.base_url).hostname,
             "api_key_env": settings.api_key_env or None,
             "timeout_s": settings.timeout_s,
-            "max_retries": 2 if llm_transport == "buffered" else None,
+            "max_retries": (
+                4 if (llm_transport == "buffered"
+                      and settings.base_url.startswith("https://api.deepseek.com"))
+                else (2 if llm_transport == "buffered" else None)
+            ),
             "transport": llm_transport,
             "stream": (
                 llm_transport == "stream"
@@ -790,16 +794,18 @@ async def run_suite(args, scenarios):
                 )
             else:
                 client_extra: dict = {}
+                max_retries = 2
                 if settings.reasoning_effort is not None:
                     client_extra["reasoning_effort"] = settings.reasoning_effort
                 if settings.base_url.startswith("https://api.deepseek.com"):
                     client_extra["stream"] = True
+                    max_retries = 4
                 delegate = DeepSeekClient(
                     api_key=settings.api_key,
                     base_url=settings.base_url,
                     model=settings.model,
                     timeout_s=settings.timeout_s,
-                    max_retries=2,
+                    max_retries=max_retries,
                     **client_extra,
                 )
             llm = RecordingLLM(delegate, transcript, secrets=secrets)

@@ -1,8 +1,8 @@
 # Moumou Agent 提速改造复测操作手册（交接执行版）
 
 > **适用对象**：负责监督 Mid Test 三场景复测与 Browser UI 试跑的辅助助手 / 操作者。
-> **代码分支**：`integrate/browser-ui-baseline`（基于主干保留完整 `tests/`，已安全合入 `codex/browser-ui@a998108` 与全部 P0 + P1 提速优化；**待本次复测验收通过后再合回 `main`**）。
-> **线下回归状态**：1,831 项离线单元测试全部通过（0 failed）。
+> **代码分支**：`integrate/browser-ui-baseline`（基于主干保留完整 `tests/`，已安全合入 `codex/browser-ui@a998108`、全部 P0 + P1 提速优化，以及场景一首轮复测定位的 3 项根因修复；**待本次复测验收通过后再合回 `main`**）。
+> **线下回归状态**：1,834 项离线单元测试全部通过（0 failed，含 macOS 真实 `sandbox-exec` + SQLite 隔离测试）。
 
 ---
 
@@ -17,6 +17,7 @@
 | **P0-5 Browser UI 对齐与修复** | 浏览器界面新增“思考强度”选择器；`web/worker.py` 开启 `background_reflection` 与 `execution_progress`；修复 `manual` 模式下 `fs_delete` 免审漏洞；终态 SSE 自动停轮询 | 消除浏览器模式同步反思卡顿与后台空转 |
 | **工具轻指纹** | `tools/execution.py` 改为 stat 轻指纹并跳过 `__pycache__`/`.pytest_cache`/`.evaluation` | 消除每次 `shell`/`run_python` 双次全工作区 SHA-256 |
 | **P1-1~4 工具瘦身 + 批量操作 + 提示词收敛** | 剔除 `echo`/`submit_revision`、按角色裁剪 `submit_plan`/`report_blocked`；`write_file`/`apply_patch` 返回字数与 SHA-256；`apply_patch` 支持 `edits` 批量原子编辑；`verify_source_quote` 支持 12 条批量；`verify_artifact_quote` 批量只读文件一次；精简规则墙、强化并行 DAG 与 Lead 快捷收尾、减少预算消息刷屏 | 单场景 LLM 调用从 351–411 次压向 100–180 次；并行度由 ~1.12x 提升 |
+| **首轮复测 3 项根因修复** | ① `sandbox/workspace.py` 对 `private_root -> work` 精确祖先目录放行 `file-read-metadata`（仍禁止列目录与读兄弟工作区），根治 macOS 沙盒下 SQLite `unable to open database file`；② `adapters/llm.py` + `eval/cli.py` + `web/worker.py`：建连超时降至 `5s`、官方 DeepSeek 提升为 `max_retries=4`（退避 `0.5/1/2s`）、传输错误自动销毁重建 `httpx.AsyncClient`；③ `orchestrator/worker.py`：墙钟剩 `<20%` 触发 `budget_wrapup`、剩 `<=min(30s, 10%)` 进入 `submission_only` 强制收口 | 消除场景一 dev 因 SQLite 沙盒报错空转 ~135s、消除双次 `ConnectTimeout` 杀根任务、杜绝 300s 静默截断（**继续保持 `--task-timeout 300` 不放大**） |
 
 ---
 

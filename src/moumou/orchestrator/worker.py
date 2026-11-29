@@ -565,9 +565,17 @@ class TaskRunner:
                 if check.kind in {"pytest", "command"}
             ))
             if self.repo.targeted_recovery:
-                submission_only = bool(last_call_tokens) and (
-                    node.budget.max_steps - step + 1 <= 2
-                    or node.budget.max_tokens - tokens <= 2 * last_call_tokens
+                wall_limit = max(node.budget.max_wall_s, 1)
+                low_wall_submit = (
+                    step > attempted + 1
+                    and seconds <= min(30.0, 0.1 * wall_limit)
+                )
+                submission_only = (
+                    (bool(last_call_tokens) and (
+                        node.budget.max_steps - step + 1 <= 2
+                        or node.budget.max_tokens - tokens <= 2 * last_call_tokens
+                    ))
+                    or low_wall_submit
                 )
                 scenario_closing = self.scenario_clock is not None and self.scenario_clock.closing
                 if scenario_closing and "scenario" not in reported_closeouts:
@@ -582,7 +590,8 @@ class TaskRunner:
                 low_budget = (
                     tokens_left <= 3 * last_call_tokens
                     or min(steps_left / node.budget.max_steps,
-                           tokens_left / node.budget.max_tokens) < 0.2
+                           tokens_left / node.budget.max_tokens,
+                           seconds / wall_limit) < 0.2
                 )
                 should_notify = (
                     step == attempted + 1
@@ -853,10 +862,12 @@ class TaskRunner:
     ) -> bool:
         steps_left = node.budget.max_steps - step + 1
         tokens_left = node.budget.max_tokens - tokens
+        wall_limit = max(node.budget.max_wall_s, 1)
         wrapup = (wrapup_reported or time_closeout or submission_only
                   or tokens_left <= 3 * last_call_tokens
                   or min(steps_left / node.budget.max_steps,
-                         tokens_left / node.budget.max_tokens) < 0.2)
+                         tokens_left / node.budget.max_tokens,
+                         seconds / wall_limit) < 0.2)
         notice = (
             "[Framework runtime notice. Use the latest budget figures.] "
             f"Remaining budget: {steps_left} steps, {tokens_left} tokens, {int(seconds)} seconds."

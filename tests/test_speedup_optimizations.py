@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shlex
+import sys
 import time
 from pathlib import Path
 
@@ -17,7 +19,12 @@ from moumou.contracts import Budget, ToolContext, ToolResult
 from moumou.eval.source_evidence import SourceEvidenceStore
 from moumou.orchestrator import Engine, Settings
 from moumou.sandbox.local import LocalJail
-from moumou.sandbox.workspace import requests_package_install, runtime_environment_summary
+from moumou.sandbox.workspace import (
+    requests_package_install,
+    run_workspace_command,
+    runtime_environment_summary,
+    workspace_sandbox_available,
+)
 from moumou.tools import ToolRegistry, default_tools
 from moumou.tools.artifact_quote import VerifyArtifactQuoteTool
 from moumou.tools.execution import snapshot
@@ -86,8 +93,8 @@ async def test_deepseek_client_streaming_assembles_reasoning_content_tools_and_r
         reasoning_effort="low",
         stream=True,
         idle_timeout_s=5.0,
+        transport=httpx.MockTransport(handler),
     )
-    client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     diag: list[dict] = []
     try:
         resp = await client.chat([{"role": "user", "content": "hi"}], diag=diag)
@@ -401,3 +408,132 @@ def test_web_ui_reasoning_selector_and_worker_alignment():
     assert "engine.background_reflection = True" in worker_src
     assert "execution_progress_enabled=True" in worker_src
     assert "stream=(profile.profile == \"deepseek\")" in worker_src
+    assert "max_retries=4 if profile.profile == \"deepseek\" else 2" in worker_src
+
+
+# -- Retest root-cause fixes: sandbox SQLite, connect-retry reset, wall-clock wrapup --
+
+
+@pytest.mark.skipif(not workspace_sandbox_available(), reason="macOS sandbox-exec unavailable")
+async def test_sandbox_exec_allows_sqlite_and_cd_without_exposing_siblings(tmp_path):
+    private_root = tmp_path / "run_root"
+    work = private_root / "scenario_1" / "workspaces" / "dev"
+    sibling = private_root / "scenario_1" / "workspaces" / "qa"
+    work.mkdir(parents=True)
+    sibling.mkdir(parents=True)
+    (sibling / "secret.txt").write_text("top-secret", encoding="utf-8")
+
+    py = shlex.quote(sys.executable)
+    sqlite_cmd = (
+        f'cd {shlex.quote(str(work))} && '
+        f'{py} -c "import sqlite3; c=sqlite3.connect(\'test.db\'); '
+        f'c.execute(\'create table t(x int)\'); c.execute(\'insert into t values (42)\'); '
+        f'c.commit(); print(c.execute(\'select x from t\').fetchone()[0])"'
+    )
+    res = await run_workspace_command(sqlite_cmd, work, timeout=15.0, private_root=private_root)
+    assert res.ok, f"SQLite inside sandbox failed: stdout={res.stdout!r} stderr={res.stderr!r}"
+    assert res.stdout.strip() == "42"
+
+    # Ancestor directory listing under private_root must STILL be denied
+    list_cmd = f'{py} -c "import os; os.listdir({str(private_root)!r})"'
+    list_res = await run_workspace_command(list_cmd, work, timeout=10.0, private_root=private_root)
+    assert not list_res.ok
+
+    # Sibling workspace file read must STILL be denied
+    secret_path = str(sibling / "secret.txt")
+    sibling_cmd = f'{py} -c "open({secret_path!r}).read()"'
+    sib_res = await run_workspace_command(sibling_cmd, work, timeout=10.0, private_root=private_root)
+    assert not sib_res.ok
+
+
+async def test_deepseek_client_recovers_from_connect_timeouts_and_resets_http_client(monkeypatch):
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    attempts = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 3:
+            raise httpx.ConnectTimeout("simulated connect timeout")
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=(
+                b'data: {"model":"deepseek-flash","choices":[{"delta":{"content":"recovered"}}]}\n\n'
+                b"data: [DONE]\n\n"
+            ),
+        )
+
+    client = DeepSeekClient(
+        api_key="sk-test",
+        base_url="https://api.deepseek.com",
+        model="deepseek-flash",
+        timeout_s=30.0,
+        max_retries=4,
+        reasoning_effort="low",
+        stream=True,
+        transport=httpx.MockTransport(handler),
+    )
+    first_http = client._http()
+    assert first_http.timeout.connect == 5.0
+    diag: list[dict] = []
+    try:
+        resp = await client.chat([{"role": "user", "content": "ping"}], diag=diag)
+        final_http = client._client
+    finally:
+        await client.aclose()
+
+    assert attempts == 4
+    assert resp.content == "recovered"
+    assert final_http is not None and final_http is not first_http
+    assert [d["status"] for d in diag] == ["transport_error", "transport_error", "transport_error", 200]
+    assert sleeps == [0.5, 1.0, 2.0]
+
+
+async def test_wall_clock_wrapup_and_submission_guard(tmp_path):
+    budget = Budget(max_steps=40, max_tokens=200_000, max_wall_s=300)
+    seen_notices: list[str] = []
+    seen_tool_errors: list[str] = []
+
+    def responder(messages, _tools):
+        for m in messages:
+            if m.get("role") == "user" and "[Framework runtime notice." in str(m.get("content", "")):
+                seen_notices.append(str(m["content"]))
+            if m.get("role") == "tool" and "Final budget reserved" in str(m.get("content", "")):
+                seen_tool_errors.append(str(m["content"]))
+        step = sum(1 for m in messages if m.get("role") == "assistant") + 1
+        if step == 1:
+            return LLMResponse(tool_calls=[
+                ToolCall(id="c1", name="list_files", args={}),
+            ])
+        if step == 2:
+            # Attempt a non-submission tool under low_wall_submit; should be deferred
+            return LLMResponse(tool_calls=[
+                ToolCall(id="c2", name="shell", args={"command": "echo hi"}),
+            ])
+        return LLMResponse(tool_calls=[
+            ToolCall(id="c3", name="submit_result", args={"summary": "done", "files": []}),
+        ])
+
+    with Engine(
+        FakeLLM(responder),
+        settings=Settings(root=tmp_path, memory_enabled=False, role_review_enabled=False),
+    ) as engine:
+        engine.repo.targeted_recovery = True
+        # Simulate wall clock dropping from 50s (<20% of 300s) to 20s (<=10% of 300s)
+        remaining_seq = iter([50.0, 20.0, 15.0, 15.0, 15.0])
+        engine.runner.execution_remaining = lambda _clock=None: next(remaining_seq, 15.0)
+        task = engine.submit("Test wall-clock wrapup", budget=budget)
+        await engine.run()
+        events = engine.trace.query(task.id)
+
+    assert any("Finish now" in n for n in seen_notices), "wall_clock < 20% must emit wrapup notice"
+    assert any(e.name == "budget_wrapup" for e in events)
+    assert any(e.name == "budget_tool_deferred" and e.payload.get("tool") == "shell" for e in events)
+    assert seen_tool_errors, "low_wall_submit must reserve final calls for submission/blocker"

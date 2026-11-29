@@ -100,6 +100,7 @@ class DeepSeekClient:
         reasoning_effort: str | None | object = _UNSET,
         stream: bool = False,
         idle_timeout_s: float = 30.0,
+        transport: httpx.AsyncBaseTransport | None = None,
     ):
         from moumou.config import LLMSettings, normalize_reasoning_effort
 
@@ -124,20 +125,27 @@ class DeepSeekClient:
         self.reasoning_effort = reasoning_effort
         self.stream = bool(stream)
         self.idle_timeout_s = float(idle_timeout_s)
+        self._transport = transport
         self._client: httpx.AsyncClient | None = None
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
             read_timeout = min(self.idle_timeout_s, self.timeout_s) if self.stream else self.timeout_s
             self._client = httpx.AsyncClient(
+                transport=self._transport,
                 timeout=httpx.Timeout(
-                    connect=min(10.0, self.timeout_s),
+                    connect=min(5.0, self.timeout_s),
                     read=read_timeout,
                     write=min(30.0, self.timeout_s),
-                    pool=min(10.0, self.timeout_s),
-                )
+                    pool=min(5.0, self.timeout_s),
+                ),
             )
         return self._client
+
+    async def _reset_http(self) -> None:
+        """Drop potentially stale sockets/DNS state before retrying a transport error."""
+        await self.aclose()
+        self._client = None
 
     async def aclose(self) -> None:
         if self._client is not None and not self._client.is_closed:
@@ -197,7 +205,8 @@ class DeepSeekClient:
                     })
                 if not retrying:
                     raise
-                await asyncio.sleep(2**attempt)
+                await self._reset_http()
+                await asyncio.sleep(min(2.0, 0.5 * (2**attempt)))
                 continue
 
             elapsed = round(time.monotonic() - started, 3)
@@ -207,7 +216,7 @@ class DeepSeekClient:
                         "attempt": attempt + 1, "status": resp.status_code,
                         "elapsed_s": elapsed, "retrying": True,
                     })
-                await asyncio.sleep(2**attempt)
+                await asyncio.sleep(min(2.0, 0.5 * (2**attempt)))
                 continue
 
             if diag is not None:
@@ -236,7 +245,7 @@ class DeepSeekClient:
                                 "attempt": attempt + 1, "status": resp.status_code,
                                 "elapsed_s": elapsed, "retrying": True,
                             })
-                        await asyncio.sleep(2**attempt)
+                        await asyncio.sleep(min(2.0, 0.5 * (2**attempt)))
                         continue
                     if resp.status_code != 200:
                         body = (await resp.aread()).decode("utf-8", errors="replace")
@@ -318,7 +327,8 @@ class DeepSeekClient:
                     })
                 if not retrying:
                     raise
-                await asyncio.sleep(2**attempt)
+                await self._reset_http()
+                await asyncio.sleep(min(2.0, 0.5 * (2**attempt)))
                 continue
 
         raise ValueError("max_retries must allow at least one HTTP attempt")
