@@ -227,9 +227,25 @@ def _local_target(reference: _Reference, source: Path, jail: LocalJail) -> Path 
             raise ValueError("absolute_local_reference")
         if not Path(relative).suffix:
             return None  # HTML/server routes such as /api/status are not files.
-        path = relative.lstrip("/")
-    else:
-        path = (source.parent.relative_to(jail.root) / relative).as_posix()
+        stripped = relative.lstrip("/")
+        if _is_secret(stripped):
+            raise PermissionError("private_secret_reference")
+        resolved = jail.resolve_artifact(stripped)
+        if _is_secret(resolved.relative_to(jail.root).as_posix()):
+            raise PermissionError("private_secret_reference")
+        if not resolved.is_file() and source.parent != jail.root:
+            # Web apps commonly serve a subdirectory (e.g. web/, public/, static/) as
+            # HTTP webroot, so web/index.html references /styles.css -> web/styles.css.
+            sibling_path = (source.parent.relative_to(jail.root) / stripped).as_posix()
+            if _is_secret(sibling_path):
+                raise PermissionError("private_secret_reference")
+            sibling = jail.resolve_artifact(sibling_path)
+            if _is_secret(sibling.relative_to(jail.root).as_posix()):
+                raise PermissionError("private_secret_reference")
+            if sibling.is_file():
+                return sibling
+        return resolved
+    path = (source.parent.relative_to(jail.root) / relative).as_posix()
     if _is_secret(path):
         raise PermissionError("private_secret_reference")
     resolved = jail.resolve_artifact(path)

@@ -1324,3 +1324,34 @@ async def test_cross_task_qa_coverage_inherits_unchanged_prior_product_files(tmp
     assert len(manifest["scenarios"][0]["tasks"]) == 2
     assert all(t["root_status"] == "DONE" and t["root_machine_accepted"] is True
                for t in manifest["scenarios"][0]["tasks"])
+
+
+def test_delivery_quality_resolves_subdir_webroot_assets(tmp_path):
+    from moumou.contracts import TaskNode, TaskResult
+    from moumou.eval.delivery_quality import DeliveryQualityError, validate_delivery
+
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "index.html").write_text(
+        '<link rel="stylesheet" href="/styles.css"><script src="/app.js"></script>\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "web" / "styles.css").write_text("body{}\n", encoding="utf-8")
+    (tmp_path / "web" / "app.js").write_text("console.log(1);\n", encoding="utf-8")
+
+    root = TaskNode(id="t1", project_id="p", conversation_id="c", goal="web", role="lead")
+
+    # Passes when web/styles.css and web/app.js are explicitly declared
+    validate_delivery(root, tmp_path, TaskResult(
+        summary="ok", files=["web/index.html", "web/styles.css", "web/app.js"],
+    ))
+
+    # Still rejects if web/app.js exists but is omitted from result.files
+    with pytest.raises(DeliveryQualityError, match="undeclared_reference"):
+        validate_delivery(root, tmp_path, TaskResult(
+            summary="missing js", files=["web/index.html", "web/styles.css"],
+        ))
+
+    # Still rejects genuinely missing references
+    (tmp_path / "web" / "index.html").write_text('<script src="/missing.js"></script>\n', encoding="utf-8")
+    with pytest.raises(DeliveryQualityError, match="missing_reference"):
+        validate_delivery(root, tmp_path, TaskResult(summary="broken", files=["web/index.html"]))
