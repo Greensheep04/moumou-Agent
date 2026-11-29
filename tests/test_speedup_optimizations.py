@@ -849,3 +849,324 @@ async def test_web_worker_review_revise_runs_revision_loop(tmp_path, monkeypatch
     task_res = json.loads((run_root / "scenario_1" / "task_1-result.json").read_text(encoding="utf-8"))
     assert task_res["quality_status"] == "human_accepted"
     assert len(task_res["review_revisions"]) == 1
+
+
+# -- Round-3 audit fixes: human_history/HumanPort, ABC expansion, incremental revise, SSE/gate hardening --
+
+
+async def test_human_history_and_human_port_accept_options_with_extra_constraints():
+    from moumou.agents.human import CliHuman
+    from moumou.contracts import HumanRequest, HumanResponse, TaskNode
+    from moumou.human_history import validate_exchange
+
+    node = TaskNode(
+        id="t1", project_id="scenario_2", conversation_id="instructor-group",
+        goal="Write story", role="chief_editor",
+    )
+    req = HumanRequest(
+        id="q_s2", task_id="t1", agent_id="chief_editor@t1", kind="question",
+        summary="Pick story angle",
+        options=["Yes — mandatory AI Common Core, with web + email + social", "Web only"],
+        project_id="scenario_2", conversation_id="instructor-group", role="chief_editor",
+    )
+    ans = HumanResponse(
+        request_id="q_s2",
+        text="Yes — mandatory AI Common Core, with web + email + social\nConstraint: state clearly nobody was interviewed.",
+    )
+    record = {
+        "schema_version": 1,
+        "project_id": "scenario_2",
+        "conversation_id": "instructor-group",
+        "task_id": "t1",
+        "role": "chief_editor",
+        "agent_id": "chief_editor@t1",
+        "request": req.model_dump(mode="json"),
+        "asked_at": "2026-11-29T10:00:00+00:00",
+        "response": ans.model_dump(mode="json"),
+        "answered_at": "2026-11-29T10:00:10+00:00",
+    }
+    validated = validate_exchange(record, node)
+    assert "nobody was interviewed" in validated["response"]["text"]
+
+    port = CliHuman(project_id="scenario_2", conversation_id="instructor-group")
+    ask_task = asyncio.create_task(port.ask(req))
+    await asyncio.sleep(0)
+    assert port.answer("q_s2", ans) is True
+    got = await ask_task
+    assert got.text == ans.text
+
+    rev_req = HumanRequest(
+        id="rev_1", task_id="t1", agent_id="instructor", kind="review",
+        summary="Review", options=["approve", "revise", "reject"],
+        project_id="scenario_2", conversation_id="instructor-group", role="chief_editor",
+    )
+    rev_task = asyncio.create_task(port.ask(rev_req))
+    await asyncio.sleep(0)
+    with pytest.raises(ValueError, match="feedback"):
+        port.answer("rev_1", HumanResponse(request_id="rev_1", decision="revise", text="   "))
+    assert port.answer("rev_1", HumanResponse(request_id="rev_1", decision="revise", text="Fix line 15.")) is True
+    assert (await rev_task).decision == "revise"
+
+
+async def test_expand_option_choice_and_console_file_tui_support(tmp_path, monkeypatch):
+    from moumou.contracts import HumanRequest
+    from moumou.eval.human import ConsoleHuman, FileHuman, expand_option_choice
+    from moumou.ui.cli import _response, _response_command
+
+    opts = ["Aggressive growth (10+ yrs)", "Balanced growth (5-10 yrs)"]
+    assert expand_option_choice("A", opts) == "Aggressive growth (10+ yrs)"
+    assert expand_option_choice("b", opts) == "Balanced growth (5-10 yrs)"
+    assert expand_option_choice("A\nNo tobacco or weapons.", opts) == (
+        "Aggressive growth (10+ yrs)\nNo tobacco or weapons."
+    )
+    assert expand_option_choice("B: single holding <= 25%", opts) == (
+        "Balanced growth (5-10 yrs)\nsingle holding <= 25%"
+    )
+    # Normal English sentences starting with A/B must NOT be mis-expanded
+    assert expand_option_choice("A custom plan with 4 rooms", opts) == "A custom plan with 4 rooms"
+    assert expand_option_choice("All four rooms", opts) == "All four rooms"
+
+    # ConsoleHuman expands letter and appends optional second-line note
+    answers = iter(["A", "Exclude tobacco, alcohol, weapons, gambling."])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    console_human = ConsoleHuman(tmp_path / "console_h")
+    req = HumanRequest(id="q_con", task_id="t1", agent_id="fm@t1", kind="question",
+                       summary="Risk profile?", options=opts)
+    con_ans = await asyncio.wait_for(console_human.ask(req), 3)
+    assert con_ans.text == "Aggressive growth (10+ yrs)\nExclude tobacco, alcohol, weapons, gambling."
+
+    # FileHuman expands letter prefix automatically
+    file_human = FileHuman(tmp_path / "file_h", poll_interval_s=0.005, retry_invalid=True)
+    req2 = HumanRequest(id="q_file", task_id="t1", agent_id="fm@t1", kind="question",
+                        summary="Risk profile?", options=opts)
+    t = asyncio.create_task(file_human.ask(req2))
+    for _ in range(100):
+        if (tmp_path / "file_h" / "pending" / "q_file.json").exists():
+            break
+        await asyncio.sleep(0.005)
+    (tmp_path / "file_h" / "responses" / "q_file.json").write_text(
+        json.dumps({"request_id": "q_file", "text": "B; max 25% single holding"}), encoding="utf-8"
+    )
+    file_ans = await asyncio.wait_for(t, 3)
+    assert file_ans.text == "Balanced growth (5-10 yrs)\nmax 25% single holding"
+
+    # TUI cli supports /revise and ABC expansion in /answer
+    cmd, rid, body = _response_command("/revise rev_9 Fix line 15")
+    assert (cmd, rid, body) == ("/revise", "rev_9", "Fix line 15")
+    rev_req = HumanRequest(id="rev_9", task_id="t1", agent_id="lead", kind="review",
+                           summary="Check", options=["approve", "revise", "reject"])
+    assert _response(rev_req, cmd, body).decision == "revise"
+    assert _response(req, "/answer", "A; no leverage").text == "Aggressive growth (10+ yrs)\nno leverage"
+
+
+async def test_cli_revise_allows_incremental_direct_patch_under_strict_team_policy(tmp_path, monkeypatch):
+    import os
+    from test_eval_cases import write_cases
+    from moumou.eval import cli
+    from moumou.eval.cases import load_cases
+
+    source = write_cases(tmp_path / "cases", source_kind="supplementary")
+    readme = source / "README.md"
+    readme.write_text(readme.read_text(encoding="utf-8").replace(
+        " | [Task 2](scenario_1 with spaces/03_task_2.md)", "",
+    ), encoding="utf-8")
+    (source / "scenario_1 with spaces/03_task_2.md").unlink()
+    case = load_cases(source)[0]
+    destination = tmp_path / "inc-revise"
+
+    planned = False
+
+    def script(messages, tools):
+        nonlocal planned
+        names = {t.get("function", {}).get("name") for t in (tools or [])}
+        if names == {"submit_lesson"}:
+            return LLMResponse(tool_calls=[ToolCall(id="l", name="submit_lesson", args={"lessons": []})])
+        sys_text = messages[0]["content"]
+        brief = messages[1]["content"]
+        # Revision round: Lead patches directly WITHOUT spawning 2 new specialist subtasks
+        if "Mandatory Human Review Revision" in brief:
+            if messages[-1]["role"] != "tool":
+                return LLMResponse(
+                    tool_calls=[ToolCall(id="p", name="write_file", args={"path": "notes.md", "content": "patched v2"})],
+                    usage_present=True, tokens_in=15, tokens_out=5,
+                )
+            return LLMResponse(
+                tool_calls=[ToolCall(id="s", name="submit_result", args={
+                    "summary": "patched directly", "files": ["app.py", "notes.md"],
+                })],
+                usage_present=True, tokens_in=15, tokens_out=5,
+            )
+        # Round 1: Specialists finish cleanly
+        if "original dev" in sys_text:
+            if messages[-1]["role"] != "tool":
+                return LLMResponse(tool_calls=[ToolCall(id="w", name="write_file", args={"path": "app.py", "content": "print(1)\n"})])
+            return LLMResponse(tool_calls=[ToolCall(id="s", name="submit_result", args={"summary": "dev ok", "files": ["app.py"]})])
+        if "original qa" in sys_text:
+            if messages[-1]["role"] != "tool":
+                return LLMResponse(tool_calls=[ToolCall(id="w", name="write_file", args={"path": "qa.md", "content": "qa ok\n"})])
+            return LLMResponse(tool_calls=[ToolCall(id="s", name="submit_result", args={"summary": "qa ok", "files": ["qa.md"]})])
+        if "original release" in sys_text:
+            if messages[-1]["role"] != "tool":
+                return LLMResponse(tool_calls=[ToolCall(id="w", name="write_file", args={"path": "notes.md", "content": "v1\n"})])
+            return LLMResponse(tool_calls=[ToolCall(id="s", name="submit_result", args={"summary": "rel ok", "files": ["notes.md"]})])
+        # Round 1 Lead delegates dev, qa, release once
+        if not planned:
+            planned = True
+            return LLMResponse(tool_calls=[ToolCall(id="plan", name="submit_plan", args={
+                "reasoning": "split",
+                "phase_time_target_s": 120,
+                "later_tasks_time_target_s": 0,
+                "subtasks": [
+                    {"key": "d", "role": "dev", "goal": "write app.py", "deps": [], "inputs": [],
+                     "acceptance": [{"kind": "file_exists", "target": "app.py"}]},
+                    {"key": "q", "role": "qa", "goal": "check app.py", "deps": ["d"],
+                     "inputs": [{"producer": "d", "path": "app.py"}],
+                     "acceptance": [{"kind": "command", "target": "python3 -c \"print(1)\"", "expect": "0"}]},
+                    {"key": "r", "role": "release", "goal": "write notes.md", "deps": ["d", "q"],
+                     "inputs": [{"producer": "d", "path": "app.py"}, {"producer": "q", "path": "qa.md"}],
+                     "acceptance": [{"kind": "file_exists", "target": "notes.md"}]},
+                ],
+            })])
+        return LLMResponse(tool_calls=[ToolCall(id="done", name="submit_result", args={
+            "summary": "v1 delivered", "files": ["app.py", "notes.md"],
+        })])
+
+    settings = LLMSettings(
+        api_key="offline-key", model="offline-model",
+        base_url="https://offline.invalid", timeout_s=5,
+    )
+    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls, profile=None: settings))
+    monkeypatch.setattr("moumou.adapters.DeepSeekClient", lambda **kwargs: FakeLLM(script))
+    monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
+        "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
+    })
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+
+    args = cli.parse_args([
+        "--tasks", str(source), "--scenario", case.id, "--out", str(destination),
+        "--human", "files", "--require-declared-inputs", "--review-revisions", "1",
+    ])
+    suite = asyncio.create_task(cli.run_suite(args, [case]))
+    reviews = 0
+
+    async def controller():
+        nonlocal reviews
+        answered = set()
+        pending = destination / case.id / "human/pending"
+        while not suite.done():
+            for path in sorted(pending.glob("*.json")):
+                if path.stem in answered:
+                    continue
+                req = json.loads(path.read_text(encoding="utf-8"))["request"]
+                reviews += 1
+                if reviews == 1:
+                    await asyncio.sleep(0.08)  # simulated human review wait
+                    reply_obj = {"request_id": req["id"], "decision": "revise", "text": "Fix line 1 of notes.md"}
+                else:
+                    reply_obj = {"request_id": req["id"], "decision": "approve", "text": "Looks good"}
+                target = destination / case.id / "human/responses" / f"{req['id']}.json"
+                tmp = target.with_suffix(".tmp")
+                tmp.write_text(json.dumps(reply_obj), encoding="utf-8")
+                os.replace(tmp, target)
+                answered.add(path.stem)
+            await asyncio.sleep(0.005)
+
+    ctrl = asyncio.create_task(controller())
+    try:
+        code, _ = await asyncio.wait_for(asyncio.gather(suite, ctrl), timeout=15)
+    finally:
+        for t in (suite, ctrl):
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(suite, ctrl, return_exceptions=True)
+
+    assert code == 0 and reviews == 2
+    manifest = json.loads((destination / "test.json").read_text(encoding="utf-8"))
+    task_rec = manifest["scenarios"][0]["tasks"][0]
+    assert task_rec["quality_status"] == "human_accepted"
+    assert task_rec["observed_subtasks"] == 0, "incremental revision should succeed without forced subtasks"
+    assert task_rec["human_wait_s"] >= 0.05, "phase_clock must retain round-1 human review wait"
+
+
+async def test_sse_stream_retries_on_in_stream_error_and_premature_empty_eof(monkeypatch):
+    async def fast_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", fast_sleep)
+    attempts = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=b'data: {"error":{"message":"server overloaded"}}\n\n',
+            )
+        if attempts == 2:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=b": keepalive only, premature EOF\n\n",
+            )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=(
+                b'data: {"model":"deepseek-flash","choices":[{"delta":{"content":"ok-after-sse-retry"}}]}\n\n'
+                b"data: [DONE]\n\n"
+            ),
+        )
+
+    client = DeepSeekClient(
+        api_key="sk-test",
+        base_url="https://api.deepseek.com",
+        model="deepseek-flash",
+        timeout_s=10.0,
+        max_retries=3,
+        stream=True,
+        transport=httpx.MockTransport(handler),
+    )
+    diag: list[dict] = []
+    try:
+        resp = await client.chat([{"role": "user", "content": "hi"}], diag=diag)
+    finally:
+        await client.aclose()
+
+    assert attempts == 3
+    assert resp.content == "ok-after-sse-retry"
+    assert [d["status"] for d in diag] == ["transport_error", "transport_error", 200]
+
+
+async def test_concurrent_tools_serialize_when_approval_required(tmp_path):
+    slow = _SlowReadTool(delay_s=0.05)
+    tools = ToolRegistry()
+    tools.register_all(slow, *(t for t in default_tools() if t.name != "read_file"))
+
+    def responder(messages, _tools):
+        tool_msgs = [m for m in messages if m.get("role") == "tool"]
+        if not tool_msgs:
+            return LLMResponse(tool_calls=[
+                ToolCall(id="r1", name="read_file", args={"path": "1.txt"}),
+                ToolCall(id="r2", name="read_file", args={"path": "2.txt"}),
+            ])
+        return LLMResponse(tool_calls=[
+            ToolCall(id="done", name="submit_result", args={"summary": "ok", "files": []})
+        ])
+
+    with Engine(
+        FakeLLM(responder),
+        tools=tools,
+        settings=Settings(
+            root=tmp_path,
+            memory_enabled=False,
+            role_review_enabled=False,
+            approval={"fs_read": True},
+        ),
+    ) as engine:
+        engine.submit("Read 2 files with approval required")
+        await engine.run()
+
+    # Must run strictly serially (start/end 1 before start/end 2) when approval is required
+    assert slow.events == ["start:1.txt", "end:1.txt", "start:2.txt", "end:2.txt"]

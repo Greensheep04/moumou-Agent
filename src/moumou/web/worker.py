@@ -197,7 +197,8 @@ async def execute(root: Path, env_file: Path, approval_mode: str) -> None:
                         current_goal = (
                             f"{entry['goal']}\n\n"
                             f"## 人工审阅打回修改（第 {revisions_used} 轮）\n"
-                            "请保留已有正确成果，并逐条补齐/修正以下审阅意见：\n"
+                            "上一版交付文件已在工作区中。请做最小增量修改（优先使用 apply_patch），"
+                            "保留未受影响的已验证文件，仅针对以下审阅意见修正后尽快提交：\n"
                             f"{feedback}"
                         )
                         continue
@@ -206,7 +207,10 @@ async def execute(root: Path, env_file: Path, approval_mode: str) -> None:
                     atomic_json(scenario / "task_1-result.json", sanitize_evidence(result, secrets))
                     break
         finally:
-            await llm.aclose()
+            try:
+                await llm.aclose()
+            finally:
+                await search.aclose()
     except (asyncio.CancelledError, KeyboardInterrupt):
         status = "interrupted"
         raise

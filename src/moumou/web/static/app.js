@@ -245,7 +245,11 @@ function addEvents(events, snapshot) {
       state.executionDetails = null;
       const card = node("details", undefined, "human-event");
       const prefix = event.type === "request" ? "代理请求" : event.type === "answer" ? "已收到答复" : "代理消息";
-      const text = event.request?.summary || event.response?.text || event.response?.decision || event.text;
+      const decisionLabel = {approve: "已批准", revise: "打回修改", reject: "已拒绝"}[event.response?.decision];
+      const answerBody = decisionLabel
+        ? (event.response?.text ? `[${decisionLabel}] ${event.response.text}` : `[${decisionLabel}]`)
+        : (event.response?.text || event.response?.decision);
+      const text = event.request?.summary || answerBody || event.text;
       if (event.response) {
         state.staged.delete(event.response.request_id);
         state.consumed.add(event.response.request_id);

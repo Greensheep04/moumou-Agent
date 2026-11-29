@@ -67,8 +67,6 @@ def validate_exchange(record, node, *, require_answered=True) -> dict:
                 raise ValueError("human response request_id mismatch")
             if response.text is None or not response.text.strip():
                 raise ValueError("human question requires a non-empty recorded answer")
-            if request.options and response.text not in request.options:
-                raise ValueError("human answer is outside the recorded question options")
             _recorded_timestamp(record.get("answered_at"), "response timestamp")
         # Also reject non-JSON payloads; return a detached copy of the original facts.
         return json.loads(json.dumps(record, ensure_ascii=False, allow_nan=False))

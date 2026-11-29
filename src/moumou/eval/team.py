@@ -562,8 +562,10 @@ class TeamContextBuilder(ContextBuilder):
                 "Declare actual deliverables in submit_result.files and check-only scripts or "
                 "fixtures in acceptance_files. submit_result runs full delivery preflight "
                 "automatically; use check_delivery only when you want an early dry-run or to "
-                "freeze candidate hashes explicitly. Group evidence checks and edits in batches "
-                "and submit promptly once requirements and checks pass.\n"
+                "freeze candidate hashes explicitly. Group evidence checks and edits in batches, "
+                "combine closeout file/count/citation checks into one Python verification script "
+                "instead of repeated single-line shell/run_python turns, and submit promptly once "
+                "requirements and checks pass.\n"
             )
         if role.name == self.scenario.leader:
             system += (
@@ -615,9 +617,16 @@ class TeamContextBuilder(ContextBuilder):
                     )
             if self.prior_context.get("previous_root_id"):
                 previous = self.prior_context["previous_root_id"]
+                prior_files = self.prior_context.get("declared_delivered_files") or []
+                file_hint = (
+                    f" Prior published paths ({', '.join(prior_files[:12])}): if any specialist "
+                    f"updates one of those exact paths, include {previous} in its deps; for "
+                    "independent new deliverables, use distinct filenames to avoid base-dependency blocks."
+                    if prior_files else ""
+                )
                 system += (
                     f"Assign {previous} as a direct dependency to any specialist who needs "
-                    "the prior accepted deliverable. Carry the confirmed requirements forward.\n"
+                    f"the prior accepted deliverable.{file_hint} Carry the confirmed requirements forward.\n"
                 )
         if self.minimum_specialists and role.name != self.scenario.leader:
             system += (

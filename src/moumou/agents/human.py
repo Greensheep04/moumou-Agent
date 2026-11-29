@@ -89,13 +89,14 @@ class CliHuman:
                 raise ValueError("a question answer cannot contain an approval decision")
             if parsed.text is None or not parsed.text.strip():
                 raise ValueError("a non-empty answer to the original question is required")
-            if request.options and parsed.text not in request.options:
-                raise ValueError("answer is outside the original question options")
         else:
-            if parsed.decision not in {"approve", "reject"}:
-                raise ValueError("approval/review requires explicit approve or reject")
+            allowed = {"approve", "reject", "revise"} if request.kind == "review" else {"approve", "reject"}
+            if parsed.decision not in allowed:
+                raise ValueError("approval/review requires an explicit decision")
             if request.options and parsed.decision not in request.options:
                 raise ValueError("decision is outside the original request options")
+            if parsed.decision == "revise" and (parsed.text is None or not parsed.text.strip()):
+                raise ValueError("revision requires non-empty feedback text")
         self._pending.pop(request_id)
         pending.future.set_result(parsed)
         return True

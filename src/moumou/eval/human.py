@@ -159,6 +159,27 @@ class RecordingLLM:
                 await result
 
 
+_OPTION_LABEL_RE = re.compile(
+    r"^\s*([A-Za-z])(?:\s*$|(?:\s*[:：.)）;；,，+\n]|\s+[-—]\s+)(.*))$",
+    re.S,
+)
+
+
+def expand_option_choice(text: str, options: list[str] | tuple[str, ...]) -> str:
+    """Expand a leading option letter (A/B/C...) to its full option text, keeping any extra note."""
+    if not options or not isinstance(text, str) or not text.strip():
+        return text
+    match = _OPTION_LABEL_RE.match(text)
+    if not match:
+        return text
+    index = ord(match.group(1).upper()) - ord("A")
+    if not 0 <= index < len(options):
+        return text
+    chosen = options[index]
+    extra = (match.group(2) or "").strip()
+    return f"{chosen}\n{extra}" if extra else chosen
+
+
 class FileHuman:
     def __init__(
         self, root, *, secrets=(), on_response=None, transcript_path=None, poll_interval_s=0.2,
@@ -238,6 +259,10 @@ class FileHuman:
             and (response.text is None or not response.text.strip())
         ):
             raise ValueError("human review revision requires non-empty feedback text")
+        if req.kind == "question" and req.options and response.text:
+            expanded = expand_option_choice(response.text, req.options)
+            if expanded != response.text:
+                response = response.model_copy(update={"text": expanded})
         return HumanResponse.model_validate(
             self.recorder.clean(response.model_dump(mode="json"))
         )
@@ -424,6 +449,11 @@ class ConsoleHuman(FileHuman):
     async def _console_answer(self, req, phase, started):
         safe = self.recorder.clean(req.model_dump(mode="json"))
         print(json.dumps(safe, ensure_ascii=False, indent=2), flush=True)
+        if req.kind == "question" and req.options:
+            print("Suggested options (enter A/B/... or custom text):", flush=True)
+            for idx, option in enumerate(req.options):
+                label = chr(ord("A") + idx)
+                print(f"  [{label}] {option}", flush=True)
         while True:
             with self._waiting(req):
                 text = await asyncio.to_thread(input, "Your answer: ")
@@ -449,7 +479,18 @@ class ConsoleHuman(FileHuman):
                 if not text.strip():
                     print("Enter a non-empty answer to the original question.", flush=True)
                     continue
-                payload = {"request_id": req.id, "text": text}
+                answer_text = expand_option_choice(text, req.options) if req.options else text
+                if req.options:
+                    try:
+                        with self._waiting(req):
+                            extra = await asyncio.to_thread(
+                                input, "Additional notes/constraints (press Enter to skip): "
+                            )
+                    except EOFError:
+                        extra = ""
+                    if extra.strip():
+                        answer_text = f"{answer_text}\n{extra.strip()}"
+                payload = {"request_id": req.id, "text": answer_text}
             return await self._finish(req, payload, phase, started)
 
     async def notify(self, message):

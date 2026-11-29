@@ -1,8 +1,8 @@
 # Moumou Agent 提速改造复测操作手册（交接执行版）
 
 > **适用对象**：负责监督 Mid Test 三场景复测与 Browser UI 试跑的辅助助手 / 操作者。
-> **代码分支**：`integrate/browser-ui-baseline`（基于主干保留完整 `tests/`，已安全合入 `codex/browser-ui@a998108`、全部 P0 + P1 提速优化，以及两轮复测定位的根因修复；**待本次复测验收通过后再合回 `main`**）。
-> **线下回归状态**：1,839 项离线单元测试全部通过（0 failed，含 macOS 真实 `sandbox-exec` + SQLite、per-attempt 超时重试、开放式选项提问、FileHuman 容错重等、CLI/Web 审阅打回返工闭环测试）。
+> **代码分支**：`integrate/browser-ui-baseline`（基于主干保留完整 `tests/`，已安全合入 `codex/browser-ui@a998108`、全部 P0 + P1 提速优化，以及三轮复测与全仓排查定位的全部根因修复；**待本次复测验收通过后再合回 `main`**）。
+> **线下回归状态**：1,843 项离线单元测试全部通过（0 failed）。
 
 ---
 
@@ -19,6 +19,7 @@
 | **P1-1~4 工具瘦身 + 批量操作 + 提示词收敛** | 剔除 `echo`/`submit_revision`、按角色裁剪 `submit_plan`/`report_blocked`；`write_file`/`apply_patch` 返回字数与 SHA-256；`apply_patch` 支持 `edits` 批量原子编辑；`verify_source_quote` 支持 12 条批量；`verify_artifact_quote` 批量只读文件一次；精简规则墙、强化并行 DAG 与 Lead 快捷收尾、减少预算消息刷屏 | 单场景 LLM 调用从 351–411 次压向 100–180 次；并行度由 ~1.12x 提升 |
 | **首轮复测 3 项根因修复** | ① `sandbox/workspace.py` 对 `private_root -> work` 精确祖先目录放行 `file-read-metadata`（仍禁止列目录与读兄弟工作区），根治 macOS 沙盒下 SQLite `unable to open database file`；② `adapters/llm.py` + `eval/cli.py` + `web/worker.py`：建连超时降至 `5s`、官方 DeepSeek 提升为 `max_retries=4`（退避 `0.5/1/2s`）、传输错误自动销毁重建 `httpx.AsyncClient`；③ `orchestrator/worker.py`：墙钟剩 `<20%` 触发 `budget_wrapup`、剩 `<=min(30s, 10%)` 进入 `submission_only` 强制收口 | 消除场景一 dev 因 SQLite 沙盒报错空转 ~135s、消除双次 `ConnectTimeout` 杀根任务、杜绝 300s 静默截断（**继续保持 `--task-timeout 300` 不放大**） |
 | **二轮三场景复测 5 项根因修复** | ① `adapters/llm.py` + `config.py`：`asyncio.timeout(180s)` 移至单次 attempt 内并纳入重试，不再与空闲 30s 混淆或掐死恢复重试；② `eval/human.py` + `ui/session.py` + `web/static/app.js` + `tools/builtin.py`：解耦 `ask_human.options`，提问始终允许自由文本与附加约束；③ `FileHuman(retry_invalid=True)`：非法响应自动隔离到 `rejected/` 并写 `.error.json`，保持 `pending/` 重等不炸节点；④ `eval/cli.py`（`--review-revisions 1`）+ `web/worker.py`（最多 2 轮）+ `app.js`：审阅新增 `revise`（打回修改）决策与有界返工闭环（归档旧快照后基于反馈返工重审），`reject` 仍表示终态拒绝；⑤ `prompts.py` + `eval/team.py`：要求 Lead 取“任务书原需求 ∪ 人类补充规则”并集，且派活前不得替专家角色抢做全网调研 | 根治场景三 90s 超时双杀、选项丢约束、非法答复炸节点；支持 CLI 与浏览器端打回返工，并减少 Lead 重复调研耗时 |
+| **三轮复测与全仓排查 9 项加固** | ① 清理 `human_history.py` 与 `agents/human.py` 漏网选项死校验并放行 `revise`；② CLI 选项支持 `A/B/C` 字母自动展开 + 额外补充意见行，TUI（`ui/cli.py`）同步支持 `/revise`，Web 时间线卡片显示决策标签；③ `revise` 返工轮次放宽 `minimum_specialists` 与 `required_delivery_roles`（支持增量 `apply_patch` 局部返工，不再被迫重跑 2–3 个全新子任务），修复返工 `phase_clock` 误计人工等待 Bug；④ `eval/team.py` 跨任务上下文列出上轮已发布文件名防撞墙并收敛收尾单脚本校验；⑤ SSE 流内 `error`/空断流自动重试、需审批工具不并发、`WebSearchTool` 连接池收尾关闭 | 彻底打通“ABC 选项 + 自由补充约束”、把单次返工从 ~4.5 min 压向 ~1–1.5 min、消除场景二跨任务同名撞墙与潜在流式/并发隐患 |
 
 ---
 
@@ -61,8 +62,8 @@ PYTHONPATH=src .venv/bin/python -c \
   - `model.stream == true`（顶层 `llm_transport: "buffered"` 仅回显 CLI 默认参数，官方 DeepSeek 端点会自动开启 SSE 流式）
   - `model.timeout_s == 180.0`（单次 attempt 上限 180s 且可重试，空闲读超时 30s，建连超时 5s）
 - 人工交互与审阅说明：
-  - 收到 `question`（即使带 `options`）时，可直接写自由文本或“选项 + 附加约束”，协议与浏览器端均完整接收；
-  - 收到 `review` 时，可选 `approve`（通过）、`revise`（须附带 `text` 修改意见，触发有界返工重审，CLI 默认 `--review-revisions 1`、浏览器端最多 2 轮）或 `reject`（终态拒绝并停止本组后续任务）。
+  - 收到 `question`（即使带 `options`）时，可直接写自由文本、`选项 + 附加约束`，或在 CLI/文件模式直接用前缀字母 `A` / `A\n附加约束`（自动展开为对应选项文本并保留全部附加约束），全链路不再因选项外文字报错；
+  - 收到 `review` 时，可选 `approve`（通过）、`revise`（须附带 `text` 修改意见，触发增量局部返工重审，CLI 默认 `--review-revisions 1`、浏览器端最多 2 轮）或 `reject`（终态拒绝并停止本组后续任务）。
 
 ### 3.2 逐场景运行命令（先加 `--plan` 干跑 2 秒确认配置，无误后去掉 `--plan` 正式跑）
 

@@ -681,11 +681,11 @@ class TaskRunner:
                                           tool=call.name, step=step)
                         ctx.add_tool_result(call.id, ToolResult(ok=False, error=restricted))
                         continue
-                if call.name in _CONCURRENT_TOOLS:
+                if self._can_run_concurrently(call.name):
                     batch = [call]
                     while call_idx < len(tool_calls):
                         nxt = tool_calls[call_idx]
-                        if nxt.name not in _CONCURRENT_TOOLS:
+                        if not self._can_run_concurrently(nxt.name):
                             break
                         if self.repo.targeted_recovery and self._closeout_tool_error(
                             nxt.name, wrapup_reported, submission_only,
@@ -805,6 +805,14 @@ class TaskRunner:
                     ))
 
         raise BudgetExceeded("max_steps")
+
+    def _can_run_concurrently(self, name: str) -> bool:
+        if name not in _CONCURRENT_TOOLS:
+            return False
+        tool = self.tools.get(name)
+        if tool is None:
+            return False
+        return not self.gate.policy.needs_approval(tool.action_class)
 
     @staticmethod
     def _closeout_tool_error(

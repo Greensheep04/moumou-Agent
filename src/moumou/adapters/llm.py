@@ -267,13 +267,19 @@ class DeepSeekClient:
                         tool_acc: dict[int, dict[str, str]] = {}
                         usage: dict = {}
                         model_name = self.model
+                        saw_done = False
                         async for line in resp.aiter_lines():
                             if not line or not line.startswith("data:"):
                                 continue
                             raw = line[5:].strip()
                             if raw == "[DONE]":
+                                saw_done = True
                                 break
                             chunk = json.loads(raw)
+                            if chunk.get("error"):
+                                raise httpx.RemoteProtocolError(
+                                    f"SSE error event: {str(chunk['error'])[:300]}"
+                                )
                             if chunk.get("model"):
                                 model_name = chunk["model"]
                             if isinstance(chunk.get("usage"), dict):
@@ -296,6 +302,11 @@ class DeepSeekClient:
                                     slot["name"] += fn["name"]
                                 if fn.get("arguments"):
                                     slot["arguments"] += fn["arguments"]
+
+                        if not saw_done and not content_parts and not reasoning_parts and not tool_acc:
+                            raise httpx.RemoteProtocolError(
+                                "SSE stream closed before [DONE] with empty response"
+                            )
 
                         if diag is not None:
                             diag.append({
