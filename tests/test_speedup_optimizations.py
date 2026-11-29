@@ -1170,3 +1170,157 @@ async def test_concurrent_tools_serialize_when_approval_required(tmp_path):
 
     # Must run strictly serially (start/end 1 before start/end 2) when approval is required
     assert slow.events == ["start:1.txt", "end:1.txt", "start:2.txt", "end:2.txt"]
+
+
+# -- R4 Scenario 1 root-cause fixes: json_key target validation & cross-task QA coverage --
+
+
+def test_validate_check_rejects_colon_in_json_key_target_and_traversal():
+    from moumou.contracts import Acceptance
+    from moumou.orchestrator.acceptance import validate_check
+
+    with pytest.raises(ValueError, match="json_key target must be a relative file path without ':'"):
+        validate_check(Acceptance(kind="json_key", target="qa_results.json:verdict", expect="PASS"))
+
+    with pytest.raises(ValueError, match="without ':'"):
+        validate_check(Acceptance(kind="file_exists", target="bad:name.txt"))
+
+    with pytest.raises(ValueError, match="relative path"):
+        validate_check(Acceptance(kind="file_exists", target="../escape.txt"))
+
+    # Valid json_key still passes
+    validate_check(Acceptance(kind="json_key", target="qa_results.json", expect="verdict=PASS"))
+
+
+async def test_cross_task_qa_coverage_inherits_unchanged_prior_product_files(tmp_path, monkeypatch):
+    import os
+    from test_eval_cases import write_cases
+    from moumou.eval import cli
+    from moumou.eval.cases import load_cases
+
+    source = write_cases(tmp_path / "cases", source_kind="supplementary")
+    case = load_cases(source)[0]
+    destination = tmp_path / "cross-qa"
+    planned_roots: set[str] = set()
+
+    def script(messages, tools):
+        names = {t.get("function", {}).get("name") for t in (tools or [])}
+        if names == {"submit_lesson"}:
+            return LLMResponse(tool_calls=[ToolCall(id="l", name="submit_lesson", args={"lessons": []})])
+        sys_text = messages[0]["content"]
+        brief = messages[1]["content"]
+        is_t2 = case.task2 is not None and brief.startswith("## Task\n" + case.task2)
+        if "original dev" in sys_text:
+            if "dashboard" in brief.lower():
+                if messages[-1]["role"] != "tool":
+                    return LLMResponse(tool_calls=[
+                        ToolCall(id="w", name="write_file", args={"path": "app.py", "content": "print('v2')\n"})
+                    ])
+                return LLMResponse(tool_calls=[ToolCall(id="s", name="submit_result", args={
+                    "summary": "dev v2 updated app.py only", "files": ["app.py"],
+                })])
+            if messages[-1]["role"] != "tool":
+                return LLMResponse(tool_calls=[
+                    ToolCall(id="w1", name="write_file", args={"path": "app.py", "content": "print('v1')\n"}),
+                    ToolCall(id="w2", name="write_file", args={"path": "static/app.js", "content": "console.log(1);\n"}),
+                ])
+            return LLMResponse(tool_calls=[ToolCall(id="s", name="submit_result", args={
+                "summary": "dev v1", "files": ["app.py", "static/app.js"],
+            })])
+        if "original qa" in sys_text:
+            if messages[-1]["role"] != "tool":
+                return LLMResponse(tool_calls=[ToolCall(id="w", name="write_file", args={"path": "qa.md", "content": "ok\n"})])
+            return LLMResponse(tool_calls=[ToolCall(id="s", name="submit_result", args={"summary": "qa ok", "files": ["qa.md"]})])
+        if "original release" in sys_text:
+            fname = "DASHBOARD.md" if "dashboard" in brief.lower() else "README.md"
+            if messages[-1]["role"] != "tool":
+                return LLMResponse(tool_calls=[ToolCall(id="w", name="write_file", args={"path": fname, "content": "doc\n"})])
+            return LLMResponse(tool_calls=[ToolCall(id="s", name="submit_result", args={"summary": "rel ok", "files": [fname]})])
+        # Lead
+        root_key = "t2" if is_t2 else "t1"
+        if root_key not in planned_roots:
+            planned_roots.add(root_key)
+            if not is_t2:
+                return LLMResponse(tool_calls=[ToolCall(id="p1", name="submit_plan", args={
+                    "reasoning": "t1 split", "phase_time_target_s": 120, "later_tasks_time_target_s": 120,
+                    "subtasks": [
+                        {"key": "d", "role": "dev", "goal": "build booking app", "deps": [], "inputs": [],
+                         "acceptance": [{"kind": "file_exists", "target": "app.py"}, {"kind": "file_exists", "target": "static/app.js"}]},
+                        {"key": "q", "role": "qa", "goal": "verify v1", "deps": ["d"],
+                         "inputs": [{"producer": "d", "path": "app.py"}, {"producer": "d", "path": "static/app.js"}],
+                         "acceptance": [{"kind": "command", "target": "python3 -c \"print(1)\"", "expect": "0"}]},
+                        {"key": "r", "role": "release", "goal": "write README", "deps": ["d", "q"],
+                         "inputs": [{"producer": "d", "path": "app.py"}, {"producer": "q", "path": "qa.md"}],
+                         "acceptance": [{"kind": "file_exists", "target": "README.md"}]},
+                    ],
+                })])
+            # Task 2: dev updates ONLY app.py; qa tests ONLY app.py; static/app.js is unchanged from t1!
+            return LLMResponse(tool_calls=[ToolCall(id="p2", name="submit_plan", args={
+                "reasoning": "t2 split", "phase_time_target_s": 120, "later_tasks_time_target_s": 0,
+                "subtasks": [
+                    {"key": "d2", "role": "dev", "goal": "extend dashboard in app.py", "deps": ["t1"],
+                     "inputs": [{"producer": "t1", "path": "app.py"}],
+                     "acceptance": [{"kind": "file_exists", "target": "app.py"}]},
+                    {"key": "q2", "role": "qa", "goal": "verify dashboard in app.py", "deps": ["d2"],
+                     "inputs": [{"producer": "d2", "path": "app.py"}],
+                     "acceptance": [{"kind": "command", "target": "python3 -c \"print(2)\"", "expect": "0"}]},
+                    {"key": "r2", "role": "release", "goal": "write dashboard docs", "deps": ["d2", "q2"],
+                     "inputs": [{"producer": "d2", "path": "app.py"}, {"producer": "q2", "path": "qa.md"}],
+                     "acceptance": [{"kind": "file_exists", "target": "DASHBOARD.md"}]},
+                ],
+            })])
+        # Final delivery includes unchanged static/app.js inherited from t1!
+        files = ["app.py", "static/app.js", "DASHBOARD.md" if is_t2 else "README.md"]
+        return LLMResponse(tool_calls=[ToolCall(id="done", name="submit_result", args={
+            "summary": f"{root_key} delivered", "files": files,
+        })])
+
+    settings = LLMSettings(
+        api_key="offline-key", model="offline-model",
+        base_url="https://offline.invalid", timeout_s=5,
+    )
+    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls, profile=None: settings))
+    monkeypatch.setattr("moumou.adapters.DeepSeekClient", lambda **kwargs: FakeLLM(script))
+    monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
+        "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
+    })
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+
+    args = cli.parse_args([
+        "--tasks", str(source), "--scenario", case.id, "--out", str(destination),
+        "--human", "files", "--require-declared-inputs",
+    ])
+    suite = asyncio.create_task(cli.run_suite(args, [case]))
+
+    async def controller():
+        answered = set()
+        pending = destination / case.id / "human/pending"
+        while not suite.done():
+            for path in sorted(pending.glob("*.json")):
+                if path.stem in answered:
+                    continue
+                req = json.loads(path.read_text(encoding="utf-8"))["request"]
+                target = destination / case.id / "human/responses" / f"{req['id']}.json"
+                tmp = target.with_suffix(".tmp")
+                tmp.write_text(json.dumps({
+                    "request_id": req["id"], "decision": "approve", "text": "Approved",
+                }), encoding="utf-8")
+                os.replace(tmp, target)
+                answered.add(path.stem)
+            await asyncio.sleep(0.005)
+
+    ctrl = asyncio.create_task(controller())
+    try:
+        code, _ = await asyncio.wait_for(asyncio.gather(suite, ctrl), timeout=20)
+    finally:
+        for t in (suite, ctrl):
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(suite, ctrl, return_exceptions=True)
+
+    assert code == 0
+    manifest = json.loads((destination / "test.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "human_accepted"
+    assert len(manifest["scenarios"][0]["tasks"]) == 2
+    assert all(t["root_status"] == "DONE" and t["root_machine_accepted"] is True
+               for t in manifest["scenarios"][0]["tasks"])

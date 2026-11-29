@@ -692,6 +692,13 @@ async def run_suite(args, scenarios):
         max_retries=node_retries,
     )
     print(f"test session: {root}", flush=True)
+    if approval["requested"] == "auto" and approval["shell_python"] == "manual":
+        print(
+            "[WARNING] bounded workspace sandbox unavailable in this environment; "
+            "shell/run_python downgraded to manual human approval.",
+            file=sys.stderr,
+            flush=True,
+        )
     unsuccessful_scenarios = []
     try:
         for scenario in scenarios:

@@ -23,11 +23,21 @@ def validate_check(item: Acceptance) -> None:
             int("0" if item.expect is None else item.expect)
         except ValueError as exc:
             raise ValueError(f"{item.kind} expect must be an integer process exit code") from exc
-    elif item.kind == "file_contains":
-        try:
-            re.compile(item.expect or "")
-        except (re.error, OverflowError) as exc:
-            raise ValueError(f"file_contains expect is an invalid regex: {exc}") from exc
+    elif item.kind in {"file_exists", "file_not_exists", "file_contains", "json_key"}:
+        if ":" in item.target:
+            if item.kind == "json_key":
+                raise ValueError(
+                    "json_key target must be a relative file path without ':'; "
+                    "put the dotted key in expect (e.g. target='results.json', expect='verdict=PASS')"
+                )
+            raise ValueError(f"{item.kind} target must be a valid relative file path without ':'")
+        if Path(item.target).is_absolute() or ".." in Path(item.target).parts:
+            raise ValueError(f"{item.kind} target must be a relative path inside the workspace")
+        if item.kind == "file_contains":
+            try:
+                re.compile(item.expect or "")
+            except (re.error, OverflowError) as exc:
+                raise ValueError(f"file_contains expect is an invalid regex: {exc}") from exc
 
 
 def command_entrypoint(command: str) -> str | None:

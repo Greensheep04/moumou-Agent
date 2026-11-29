@@ -65,7 +65,7 @@ class Delegation:
     def _repair_hint(node: TaskNode) -> str:
         if node.superseded_by:
             return ""
-        replace = f'submit a repair with replaces: "{node.id}"'
+        replace = f'submit a repair with a new snake_case key and replaces: "{node.id}"'
         if Delegation.can_resume(node):
             resume = f'; use resume with task_id "{node.id}" after fixing the input'
             return resume if node.recovery_used else f"{resume}, or {replace}"
@@ -184,7 +184,13 @@ class Delegation:
         for s in plan.subtasks:
             unknown = [d for d in s.deps if d not in known]
             if unknown:
-                raise DelegationError(f"subtask {s.key!r} depends on unknown keys {unknown}")
+                hint = ""
+                if parent.deps and any("." in dep for dep in unknown):
+                    hint = (
+                        " (do not reference subtasks of an earlier root; "
+                        f"use inherited parent deps {sorted(parent.deps)} instead)"
+                    )
+                raise DelegationError(f"subtask {s.key!r} depends on unknown keys {unknown}{hint}")
             if s.key in s.deps:
                 raise DelegationError(f"subtask {s.key!r} depends on itself")
             for index, check in enumerate(s.acceptance, 1):
