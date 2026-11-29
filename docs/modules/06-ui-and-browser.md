@@ -80,3 +80,24 @@ flowchart LR
    - 错误横幅（`#error`）一旦出现不会随状态恢复自动清除；
    - 首次连接 SSE 直接从 `trace.jsonl` 末尾回退 `192 KiB`（`view.py:17, 232`），长运行早期事件被静默截断，且无“加载更早记录”入口；
    - 侧栏 `FileSession.history()`（`ui/session.py:439-471`）从 0 字节全量扫描最高 256 MiB 的 JSONL 只为取最后 30 条，严重阻塞事件循环。
+
+
+---
+
+## 四、2026-11-30 Browser UI 桌面工作台升级验收（已落地并合入 `main`）
+
+基于 Anthropic 官方 `frontend-design` 设计规范，上述第 3 节中的核心稳定性、流式可观测性与交互体验问题已全部落地升级并通过真机浏览器端到端验收：
+
+1. **端到端真流式思考、正文与工具卡片**：
+   - `adapters/llm.py` 新增 `STREAM_CONTEXT` + 可选 `on_stream_event` 回调；`orchestrator/worker.py` 绑定当前 `task_id/role/request_id/step`；`orchestrator/gate.py` 在 Web 模式下记录精简 `args_preview` 与 `output_preview`；
+   - `web/worker.py` 新增节流脱敏写入器 `LiveStreamWriter`（`live-stream.jsonl`），`web/server.py` 在运行态以 `0.25s` SSE 增量推送；前端实时渲染可展开的**「思考过程」折叠条**（折叠态实时滚动最新思考摘要、点击展开全文）、**流式正文卡片**（结束后自动转为 Markdown 排版）与**工具执行卡片**。
+2. **活子代理监控与聚焦面板**：
+   - `web/view.py` 为每个子代理节点聚合 `llm_calls`、`tool_calls`、`elapsed_s`、`active_tool`、`last_args`、`files_count` 与 `result_summary`；
+   - 右侧「子代理」栏按 `Task 1 / Task 2` 分组展示全中文角色名、短 ID、呼吸灯状态、步数/耗时/文件统计与一句话实时动作；展开后支持**「聚焦此代理」**（主视图一键过滤为该代理的专属思考与步骤）、**「查看工作区」**、最近 6 条微动态与二级折叠的原始任务指令。
+3. **视觉设计系统、双主题与细腻按钮微动效**：
+   - 采用零构建纯原生 HTML/CSS/JS（无 Node/npm），浅色极简工作台（`#ffffff` / `#f6f7f8` / `#0d6e5c` 墨青）+ 右上角一键切换深色模式（`#111317` / `#2dd4a8`）；
+   - 所有交互按钮、Tab、侧栏会话、示例卡片均配备克制的弹簧悬停微抬与按压缩放反馈（遵循 `prefers-reduced-motion`），左右侧栏可独立折叠，新增优雅空状态与 `Ctrl / ⌘ + Enter` 发送快捷键。
+4. **同会话连续追发 + 富文本与宽屏安全预览 + 稳定性根治**：
+   - 新增 `POST /api/runs/{id}/followup`，支持在同一 `web_run` 会话内连续追发 `task_2` / `task_3`（继承工作区与记忆），底部输入区提供「在当前会话继续追发 / 开启全新会话」切换条；
+   - 内置零依赖防 XSS Markdown 渲染器；工作区与交付物支持居中宽屏弹窗预览，`.html` 幻灯片通过独立沙盒端点 `/artifact-html` + `/workspace-html`（专属 CSP + `<iframe sandbox="allow-scripts">`）流畅交互演示；
+   - 修复工作区 Tab 每 0.65s 抖动重刷、`llm` 开始/结束 Key 错配、错误横幅不自动清除、审批卡片漏 `request.action`、运行标题重名 `"run"` 以及停服孤儿 Worker 进程（FastAPI `lifespan` 清理）。

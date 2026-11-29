@@ -12,10 +12,13 @@ import asyncio
 import json
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Protocol, runtime_checkable
 
 import httpx
 from pydantic import BaseModel, Field
+
+STREAM_CONTEXT: ContextVar[dict | None] = ContextVar("moumou_stream_context", default=None)
 
 
 class ToolCall(BaseModel):
@@ -101,6 +104,7 @@ class DeepSeekClient:
         stream: bool = False,
         idle_timeout_s: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        on_stream_event: Callable[[dict], None] | None = None,
     ):
         from moumou.config import LLMSettings, normalize_reasoning_effort
 
@@ -126,6 +130,7 @@ class DeepSeekClient:
         self.stream = bool(stream)
         self.idle_timeout_s = float(idle_timeout_s)
         self._transport = transport
+        self.on_stream_event = on_stream_event
         self._client: httpx.AsyncClient | None = None
 
     def _http(self) -> httpx.AsyncClient:
@@ -150,6 +155,16 @@ class DeepSeekClient:
     async def aclose(self) -> None:
         if self._client is not None and not self._client.is_closed:
             await self._client.aclose()
+
+    def _emit_stream(self, channel: str, **fields) -> None:
+        cb = self.on_stream_event
+        if cb is None:
+            return
+        ctx = STREAM_CONTEXT.get() or {}
+        try:
+            cb({"channel": channel, **ctx, **fields})
+        except Exception:
+            pass
 
     async def chat(
         self,
@@ -290,8 +305,10 @@ class DeepSeekClient:
                             delta = choices[0].get("delta") or {}
                             if delta.get("content"):
                                 content_parts.append(delta["content"])
+                                self._emit_stream("content", delta=delta["content"])
                             if delta.get("reasoning_content"):
                                 reasoning_parts.append(delta["reasoning_content"])
+                                self._emit_stream("reasoning", delta=delta["reasoning_content"])
                             for tc in delta.get("tool_calls") or []:
                                 idx = int(tc.get("index", 0))
                                 slot = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
@@ -300,6 +317,7 @@ class DeepSeekClient:
                                 fn = tc.get("function") or {}
                                 if fn.get("name"):
                                     slot["name"] += fn["name"]
+                                    self._emit_stream("tool_call", index=idx, id=slot["id"], name=slot["name"])
                                 if fn.get("arguments"):
                                     slot["arguments"] += fn["arguments"]
 
@@ -307,6 +325,12 @@ class DeepSeekClient:
                             raise httpx.RemoteProtocolError(
                                 "SSE stream closed before [DONE] with empty response"
                             )
+                        self._emit_stream(
+                            "done",
+                            content_len=sum(len(p) for p in content_parts),
+                            reasoning_len=sum(len(p) for p in reasoning_parts),
+                            tools=[s["name"] for _, s in sorted(tool_acc.items()) if s.get("name")],
+                        )
 
                         if diag is not None:
                             diag.append({

@@ -1,7 +1,10 @@
 import asyncio
+from contextlib import asynccontextmanager
 import json
+import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 from collections.abc import AsyncIterator
@@ -21,21 +24,25 @@ from moumou.ui.session import FileSession, SessionNotReady, StaleRequest
 from moumou.web import KEY_NAMES, runtime_config
 from moumou.web.view import (
     ACTIVE,
+    LIVE_TAIL,
     MAX_DOWNLOAD,
     MAX_PREVIEW,
     TRACE_TAIL,
     RunView,
     checked_path,
     directory_items,
+    display_title,
     events_after,
     file_bytes,
+    preview_kind,
     public_human,
+    public_live_stream,
     public_trace,
     read_json,
 )
 
 ID = re.compile(r"[0-9a-f]{32}")
-CURSOR = re.compile(r"(scenario_[0-9]+):(-1|[0-9]{1,14}):(-1|[0-9]{1,14})")
+CURSOR = re.compile(r"(scenario_[0-9]+):(-1|[0-9]{1,14}):(-1|[0-9]{1,14})(?::(-1|[0-9]{1,14}))?")
 ONE_MIB = 1024 * 1024
 STATIC = Path(__file__).with_name("static")
 
@@ -97,6 +104,18 @@ class RunStore:
             self.imported = catalog
         return run_id
 
+    def _spawn_worker(self, run_id: str, root: Path, *, phase: str = "task_1") -> None:
+        stop_file = root / ".stop"
+        if stop_file.exists():
+            stop_file.unlink(missing_ok=True)
+        with (root / "worker.log").open("ab") as output:
+            self.processes[run_id] = subprocess.Popen(
+                [sys.executable, "-m", "moumou.web.worker", str(root), str(self.env_file),
+                 "--approval-mode", self.approval_mode, "--phase", phase],
+                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+
     def start(self, goal: str, reasoning_effort: str | None = None) -> str:
         if not goal.strip():
             raise ValueError("请输入任务要求。")
@@ -113,18 +132,17 @@ class RunStore:
             "status": "starting", "started_at": started, "title": goal.strip()[:90],
             "scenarios": [{"scenario_id": "scenario_1", "name": "网页任务",
                            "goal": goal, "status": "starting"}],
+            "phases": [{
+                "phase": "task_1", "goal": goal, "status": "starting",
+                "prev_root_id": None, "started_at": started,
+                **({"reasoning_effort": effort} if effort is not None else {}),
+            }],
         }
         if effort is not None:
             manifest["reasoning_effort"] = effort
         atomic_json(root / "test.json", manifest)
         try:
-            with (root / "worker.log").open("wb") as output:
-                self.processes[run_id] = subprocess.Popen(
-                    [sys.executable, "-m", "moumou.web.worker", str(root), str(self.env_file),
-                     "--approval-mode", self.approval_mode],
-                    stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
+            self._spawn_worker(run_id, root, phase="task_1")
         except OSError:
             manifest = read_json(root / "test.json")
             manifest.update(status="error", finished_at=utc_now())
@@ -133,9 +151,95 @@ class RunStore:
             raise
         return run_id
 
+    def followup(self, run_id: str, goal: str, reasoning_effort: str | None = None) -> str:
+        if not goal.strip():
+            raise ValueError("请输入下一阶段的任务要求。")
+        if len(goal.encode("utf-8")) > ONE_MIB:
+            raise ValueError("任务输入超过 1 MiB。")
+        effort = normalize_reasoning_effort(reasoning_effort)
+        self._reap_processes()
+        root = self.locate(run_id)
+        view = RunView(root)
+        if not view.web:
+            raise ValueError("仅网页创建的会话支持同会话追发任务；历史评测运行为只读。")
+        status, _ = self.state(run_id, view)
+        if status in (*ACTIVE, "waiting", "stopping"):
+            raise ValueError("当前会话仍在运行中，请等待本轮完成后再追发。")
+        manifest = read_json(root / "test.json")
+        tasks, _ = view.database()
+        done_roots = [t["id"] for t in tasks if t.get("parent_id") is None and t.get("status") == "DONE"]
+        prev_root_id = done_roots[-1] if done_roots else None
+        phases = manifest.setdefault("phases", [{
+            "phase": "task_1",
+            "goal": manifest["scenarios"][0].get("goal", ""),
+            "status": manifest.get("status", "human_accepted"),
+            "root_task_id": prev_root_id,
+            "started_at": manifest.get("started_at"),
+            "finished_at": manifest.get("finished_at"),
+        }])
+        next_idx = len(phases) + 1
+        next_phase = f"task_{next_idx}"
+        started = utc_now()
+        phase_rec = {
+            "phase": next_phase,
+            "goal": goal,
+            "status": "starting",
+            "prev_root_id": prev_root_id,
+            "started_at": started,
+        }
+        if effort is not None:
+            phase_rec["reasoning_effort"] = effort
+            manifest["reasoning_effort"] = effort
+        phases.append(phase_rec)
+        manifest["status"] = "starting"
+        manifest["scenarios"][0]["status"] = "starting"
+        manifest["scenarios"][0].pop("error", None)
+        atomic_json(root / "test.json", manifest)
+        try:
+            self._spawn_worker(run_id, root, phase=next_phase)
+        except OSError:
+            manifest = read_json(root / "test.json")
+            manifest.update(status="error", finished_at=utc_now())
+            manifest["scenarios"][0]["error"] = "无法启动追发任务进程。"
+            atomic_json(root / "test.json", manifest)
+            raise
+        return next_phase
+
     def _reap_processes(self) -> None:
         done = [run_id for run_id, proc in self.processes.items() if proc.poll() is not None]
         for run_id in done:
+            self.processes.pop(run_id, None)
+
+    def shutdown(self) -> None:
+        """Cleanly stop any active worker subprocesses when the web server exits."""
+        self._reap_processes()
+        for run_id, proc in list(self.processes.items()):
+            try:
+                root = self.locate(run_id)
+                (root / ".stop").touch()
+            except OSError:
+                pass
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(proc.pid, signal.SIGTERM)
+                else:
+                    proc.terminate()
+            except OSError:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+        for run_id, proc in list(self.processes.items()):
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    if hasattr(os, "killpg"):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    else:
+                        proc.kill()
+                except OSError:
+                    pass
             self.processes.pop(run_id, None)
 
     def state(self, run_id: str, view: RunView) -> tuple[str, bool]:
@@ -160,8 +264,11 @@ class RunStore:
                 continue
             status, _ = self.state(run_id, view)
             items.append({
-                "id": run_id, "title": view.manifest.get("title") or view.root.name,
-                "status": status, "started_at": view.manifest.get("started_at", ""),
+                "id": run_id,
+                "title": display_title(view.root, view.manifest),
+                "status": status,
+                "web": view.web,
+                "started_at": view.manifest.get("started_at", ""),
             })
         return sorted(items, key=lambda item: item["started_at"], reverse=True)
 
@@ -194,21 +301,27 @@ class RunStore:
         workspaces = view.workspaces(tasks)
         if pending and status == "running":
             status = "waiting"
+        can_followup = bool(
+            view.web and status not in (*ACTIVE, "waiting", "stopping", "last_saved")
+        )
         return sanitize_evidence({
             "status": status, "stoppable": stoppable,
+            "web": view.web, "can_followup": can_followup,
             "saved_status": view.manifest.get("status"),
             "mode": view.manifest.get("human_mode"), "model": view.manifest.get("model"),
             "reasoning_effort": view.manifest.get("reasoning_effort"),
             "approval_mode": view.manifest.get("approval_mode"),
-            "scenario": view.scenario, "title": view.manifest.get("title") or view.root.name,
+            "scenario": view.scenario,
+            "title": display_title(view.root, view.manifest),
             "scenarios": [
                 {"id": item["scenario_id"], "name": item.get("name") or item["scenario_id"]}
                 for item in view.manifest.get("scenarios", []) if "scenario_id" in item
             ],
+            "phases": view.phases(tasks),
             "goal": view.entry.get("goal") or next(
                 (task["goal"] for task in tasks if task["parent_id"] is None), ""),
             "error": view.entry.get("error") or view.entry.get("error_message"),
-            "tasks": view.task_rows(tasks, workspaces), "pending": pending,
+            "tasks": view.task_rows(tasks, workspaces, versions), "pending": pending,
             "publications": view.publications(versions, workspaces), "results": view.results(),
         }, self.secret_values)
 
@@ -220,13 +333,16 @@ def sse(payload: dict, cursor: str) -> str:
 
 async def updates(store: RunStore, run_id: str, scenario: str,
                   last_event_id: str) -> AsyncIterator[str]:
-    trace_offset, human_offset = None, 0
+    trace_offset: int | None = None
+    human_offset: int | None = 0
+    live_offset: int | None = None
     previous = None
     match = CURSOR.fullmatch(last_event_id)
     if match and match[1] == scenario:
-        trace_offset, human_offset = (
-            int(item) if item != "-1" else None for item in match.groups()[1:]
-        )
+        raw_t, raw_h, raw_l = match.groups()[1], match.groups()[2], match.groups()[3]
+        trace_offset = int(raw_t) if raw_t != "-1" else None
+        human_offset = int(raw_h) if raw_h != "-1" else None
+        live_offset = int(raw_l) if (raw_l is not None and raw_l != "-1") else None
     heartbeat = 0
     while True:
         view = RunView(store.locate(run_id), scenario)
@@ -241,31 +357,44 @@ async def updates(store: RunStore, run_id: str, scenario: str,
             human_offset = position
             if (event := public_human(row)) is not None:
                 batches.append({**event, "id": f"human:{human_offset}"})
+        live = checked_path(view.folder, "live-stream.jsonl")
+        for position, row in events_after(live, live_offset, tail=LIVE_TAIL):
+            live_offset = position
+            if (event := public_live_stream(row)) is not None:
+                batches.append({**event, "id": f"live:{live_offset}"})
         snapshot = store.snapshot(run_id, view)
         if batches or snapshot != previous:
             positions = (offset if offset is not None else -1
-                         for offset in (trace_offset, human_offset))
+                         for offset in (trace_offset, human_offset, live_offset))
             cursor = ":".join((scenario or "scenario_0", *map(str, positions)))
             yield sse({"snapshot": snapshot, "events": sanitize_evidence(
                 sorted(batches, key=lambda item: item.get("at") or ""), store.secret_values,
             )}, cursor)
             previous = snapshot
             heartbeat = 0
-        elif heartbeat >= 20:
+        elif heartbeat >= 40:
             yield ": heartbeat\n\n"
             heartbeat = 0
         else:
             heartbeat += 1
         if snapshot["status"] not in (*ACTIVE, "waiting", "stopping", "last_saved"):
             break
-        await asyncio.sleep(0.65)
+        await asyncio.sleep(0.25 if snapshot["status"] in (*ACTIVE, "waiting") else 0.65)
 
 
 def create_app(
     runs: Path, history: Path, env_file: Path, *, approval_mode: str = "auto",
 ) -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = RunStore(runs, history, env_file, approval_mode=approval_mode)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            store.shutdown()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     session = secrets.token_urlsafe(32)
 
     @app.middleware("http")
@@ -286,9 +415,11 @@ def create_app(
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cache-Control"] = "no-store"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
-        )
+        if "Content-Security-Policy" not in response.headers:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+            )
         return response
 
     @app.exception_handler(ValueError)
@@ -321,6 +452,11 @@ def create_app(
     @app.post("/api/runs", status_code=201)
     def start(task: NewTask):
         return {"id": store.start(task.goal, reasoning_effort=task.reasoning_effort)}
+
+    @app.post("/api/runs/{run_id}/followup", status_code=201)
+    def followup(run_id: str, task: NewTask):
+        phase = store.followup(run_id, task.goal, reasoning_effort=task.reasoning_effort)
+        return {"id": run_id, "phase": phase}
 
     @app.post("/api/open")
     def attach(selection: OpenRun):
@@ -368,7 +504,8 @@ def create_app(
         if b"\0" in raw:
             raise ValueError("此文件没有文本预览。")
         try:
-            return {"text": raw.decode("utf-8")}
+            text = raw.decode("utf-8")
+            return {"text": text, "kind": preview_kind(path), "name": source.name, "size": len(raw)}
         except UnicodeDecodeError as exc:
             raise ValueError("此文件不是有效的 UTF-8 文本，无法预览。") from exc
 
@@ -378,6 +515,49 @@ def create_app(
         data = file_bytes(source, MAX_DOWNLOAD, store.secret_values, digest)
         return Response(data, media_type="application/octet-stream", headers={
             "Content-Disposition": "attachment; filename*=UTF-8''" + quote(source.name),
+        })
+
+    @app.get("/api/runs/{run_id}/artifact-preview")
+    def artifact_preview(run_id: str, task: str, version: str, path: str, scenario: str | None = None):
+        source, digest = RunView(store.locate(run_id), scenario).artifact(task, version, path)
+        raw = file_bytes(source, MAX_PREVIEW, store.secret_values, digest)
+        if b"\0" in raw:
+            raise ValueError("此二进制文件不支持在线预览，请直接下载。")
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("此文件不是有效的 UTF-8 文本，无法在线预览。") from exc
+        return {
+            "text": text,
+            "kind": preview_kind(path),
+            "name": source.name,
+            "path": path,
+            "size": len(raw),
+        }
+
+    _HTML_SANDBOX_CSP = (
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        "img-src data:; font-src data:; frame-ancestors 'self'"
+    )
+
+    @app.get("/api/runs/{run_id}/artifact-html")
+    def artifact_html(run_id: str, task: str, version: str, path: str, scenario: str | None = None):
+        if preview_kind(path) != "html":
+            raise ValueError("仅支持 HTML 文件的交互预览。")
+        source, digest = RunView(store.locate(run_id), scenario).artifact(task, version, path)
+        data = file_bytes(source, MAX_PREVIEW, store.secret_values, digest)
+        return Response(data, media_type="text/html; charset=utf-8", headers={
+            "Content-Security-Policy": _HTML_SANDBOX_CSP,
+        })
+
+    @app.get("/api/runs/{run_id}/workspace-html")
+    def workspace_html(run_id: str, task: str, path: str, scenario: str | None = None):
+        if preview_kind(path) != "html":
+            raise ValueError("仅支持 HTML 文件的交互预览。")
+        source = RunView(store.locate(run_id), scenario).workspace_file(task, path)
+        data = file_bytes(source, MAX_PREVIEW, store.secret_values)
+        return Response(data, media_type="text/html; charset=utf-8", headers={
+            "Content-Security-Policy": _HTML_SANDBOX_CSP,
         })
 
     return app

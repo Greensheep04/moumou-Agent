@@ -108,16 +108,19 @@ class Gate:
             execution_root=self.execution_root if scoped_command else None,
             external_access=needs_approval and action_class in {"install", "external_write"},
         )
+        args_preview = _tool_args_preview(call.name, call.args) if self.record_tool_starts else ""
         if self.record_tool_starts:
             self.trace.record(
                 task_id=node.id, agent_id=agent.id, kind="task", name="tool_started",
-                tool=call.name, tool_call_id=call.id,
+                tool=call.name, tool_call_id=call.id, args_preview=args_preview,
             )
         with self.trace.span(
             task_id=node.id, kind="tool", name=tool.name, agent_id=agent.id
         ) as span:
             if self.record_tool_starts:
                 span.payload["tool_call_id"] = call.id
+                if args_preview:
+                    span.payload["args_preview"] = args_preview
             try:
                 operation = (tool.delete_approved(external_delete) if external_delete is not None
                              else (handler or tool.run)(call.args, ctx))
@@ -130,6 +133,10 @@ class Gate:
                 result = ToolResult(ok=False, error=f"{type(exc).__name__}: {exc}")
             span.payload["ok"] = result.ok
             span.payload["artifacts"] = result.artifacts
+            if self.record_tool_starts:
+                preview = _tool_output_preview(result)
+                if preview:
+                    span.payload["output_preview"] = preview
             if self.execution_root is not None:
                 span.payload["approval"] = "human" if needs_approval else "automatic"
                 span.payload["action_class"] = action_class
@@ -177,3 +184,35 @@ class Gate:
         decision = answer.decision or "reject"
         self.repo.transition(node.id, "RUNNING", f"human:{decision}")
         return answer
+
+
+def _tool_args_preview(tool_name: str, args: dict | None) -> str:
+    if not isinstance(args, dict) or not args:
+        return ""
+    for key in ("path", "command", "query", "url", "pattern", "message"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            text = " ".join(val.strip().split())
+            return text[:180] + ("…" if len(text) > 180 else "")
+    if isinstance(args.get("code"), str) and args["code"].strip():
+        first = next((ln.strip() for ln in args["code"].splitlines() if ln.strip()), "")
+        return first[:180] + ("…" if len(first) > 180 else "")
+    if isinstance(args.get("edits"), list):
+        target = args.get("path", "")
+        return f"{target} ({len(args['edits'])}处修改)".strip()
+    if isinstance(args.get("checks"), list):
+        return f"{len(args['checks'])} 条批量校验"
+    try:
+        raw = json.dumps(args, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return ""
+    return raw[:180] + ("…" if len(raw) > 180 else "")
+
+
+def _tool_output_preview(result: ToolResult) -> str:
+    body = (result.stdout or "").strip() if result.ok else (result.error or result.stderr or result.stdout or "").strip()
+    if not body:
+        return ""
+    lines = [ln.rstrip() for ln in body.splitlines() if ln.strip()]
+    joined = "\n".join(lines[:6])
+    return joined[:320] + ("…" if len(joined) > 320 else "")

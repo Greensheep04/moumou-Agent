@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="zh-Hans" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,76 +8,175 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <div class="layout">
-    <aside class="rail" aria-label="会话">
-      <div class="brand"><span class="mark">M</span><span>Moumou Agent</span></div>
-      <button id="new-task" class="primary">＋ 新建任务</button>
-      <details class="attach">
-        <summary>打开已有运行</summary>
-        <form id="open-run">
-          <label for="run-path">运行目录</label>
-          <input id="run-path" placeholder="输入目录路径" required autocomplete="off">
-          <p id="history-root" class="path"></p>
-          <button class="plain" type="submit">打开</button>
+  <div id="layout" class="layout">
+    <!-- Left Sidebar: Session Navigation -->
+    <aside class="rail" aria-label="会话列表">
+      <div class="rail-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">M</span>
+          <span class="brand-name">Moumou</span>
+        </div>
+        <button id="collapse-left" type="button" class="btn-icon" title="收起左侧栏" aria-label="收起左侧栏">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+        </button>
+      </div>
+
+      <button id="new-task" type="button" class="btn-primary new-task-btn">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
+        <span>新建任务</span>
+      </button>
+
+      <details class="attach-box">
+        <summary class="attach-summary">
+          <svg class="chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 4 10 8 6 12"/></svg>
+          <span>挂载已有运行</span>
+        </summary>
+        <form id="open-run" class="attach-form">
+          <label for="run-path">相对路径或绝对路径</label>
+          <input id="run-path" class="field" placeholder="例：retest-speedup/.../run" required autocomplete="off">
+          <p id="history-root" class="path-hint" title=""></p>
+          <button class="btn-secondary btn-sm" type="submit">载入运行</button>
         </form>
       </details>
-      <h2>会话</h2>
-      <nav id="runs" aria-label="历史会话"></nav>
+
+      <div class="rail-section-title">历史会话</div>
+      <nav id="runs" class="runs-list" aria-label="历史会话"></nav>
     </aside>
-    <main class="conversation" aria-label="任务对话">
-      <header class="top">
-        <div class="heading">
-          <h1 id="run-title">新建任务</h1>
-          <div class="run-meta"><span id="run-status" hidden></span><span id="connection"></span></div>
+
+    <!-- Center Main Stage: Live Conversation & Execution Stream -->
+    <main class="stage" aria-label="任务对话与实时执行流">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="expand-left" type="button" class="btn-icon" title="展开左侧栏" aria-label="展开左侧栏" hidden>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+          </button>
+          <div class="title-block">
+            <h1 id="run-title">新建任务</h1>
+            <div class="title-meta">
+              <span id="run-status" class="status-pill" hidden></span>
+              <span id="run-model" class="meta-chip" hidden></span>
+              <span id="connection" class="connection-note"></span>
+            </div>
+          </div>
         </div>
-        <div class="run-actions">
+        <div class="topbar-right">
+          <div id="focus-bar" class="focus-chip" hidden>
+            <span id="focus-label"></span>
+            <button id="clear-focus" type="button" class="focus-clear" title="显示全部代理" aria-label="清除聚焦过滤">×</button>
+          </div>
           <label for="scenario" class="sr-only">场景</label>
-          <select id="scenario" hidden></select>
+          <select id="scenario" class="select-compact" hidden></select>
+          <button id="theme-toggle" type="button" class="btn-icon" title="切换浅色 / 深色模式" aria-label="切换浅色或深色模式">
+            <svg class="icon-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
+            <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 10.2A5.6 5.6 0 0 1 5.8 2.8a5.8 5.8 0 1 0 7.4 7.4Z"/></svg>
+          </button>
+          <button id="toggle-right" type="button" class="btn-icon" title="展开或收起右侧面板" aria-label="展开或收起右侧面板">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="10" y1="2.5" x2="10" y2="13.5"/></svg>
+          </button>
         </div>
       </header>
-      <div id="error" class="error" role="status" hidden></div>
-      <section id="thread" class="thread" aria-label="对话记录">
+
+      <div id="error" class="error-banner" role="alert" hidden>
+        <span id="error-text"></span>
+        <button id="error-dismiss" type="button" class="error-close" aria-label="关闭错误提示">×</button>
+      </div>
+
+      <section id="thread" class="thread" aria-label="对话与实时执行流">
         <div id="welcome" class="welcome">
-          <span class="mark large">M</span>
-          <h2>今天想完成什么？</h2>
-          <p>写下任务目标、限制和希望收到的结果。</p>
+          <div class="welcome-mark" aria-hidden="true">M</div>
+          <h2>今天想让团队协作完成什么？</h2>
+          <p class="welcome-sub">描述目标、约束与期望交付物，多代理团队会自动拆解分工、实时展示思考与调试进度，并在关键节点向你确认。</p>
+          <div class="starter-grid" aria-label="示例任务">
+            <button type="button" class="starter-card" data-prompt="用 Python 标准库构建一个轻量命令行待办清单工具（支持添加、完成、筛选和 SQLite 持久化），附带完整单元测试与使用说明 README.md。">
+              <strong>构建 Python 工具</strong>
+              <span>标准库实现 + 单元测试 + 说明文档</span>
+            </button>
+            <button type="button" class="starter-card" data-prompt="调研近期主流开源大模型推理加速技术（KV Cache、Speculative Decoding、量化），撰写一份面向工程团队的对比分析报告（Markdown），注明来源与局限性。">
+              <strong>技术调研报告</strong>
+              <span>多源检索 + 事实核验 + 结构化输出</span>
+            </button>
+            <button type="button" class="starter-card" data-prompt="设计一个单页交互式个人月度收支可视化仪表盘（纯 HTML/CSS/JS，无外部 CDN），支持录入账目、分类统计图表与 CSV 导出。">
+              <strong>交互网页应用</strong>
+              <span>零依赖单页应用 + 图表与导出</span>
+            </button>
+          </div>
         </div>
-        <div id="goal" hidden></div>
-        <div id="activity" aria-label="运行进度"></div>
-        <div id="answers" aria-label="最终答复"></div>
+
+        <div id="goal" class="goal-wrap" hidden></div>
+        <div id="activity" class="activity-stream" aria-label="运行进度与实时思考"></div>
+        <div id="live-stream" class="live-stream-area" aria-label="当前流式输出"></div>
+        <div id="answers" class="answers-area" aria-label="阶段交付答复"></div>
       </section>
-      <footer class="composer">
+
+      <footer class="dock">
         <div id="run-controls" class="run-controls" hidden>
-          <p id="current-activity" class="current-activity"></p>
-          <button id="stop" type="button" class="plain stop" hidden>停止运行</button>
+          <div class="live-pill">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <p id="current-activity" class="current-activity"></p>
+          </div>
+          <button id="stop" type="button" class="btn-danger btn-sm" hidden>停止运行</button>
         </div>
-        <div id="pending" aria-label="需要你处理"></div>
-        <form id="compose">
+
+        <div id="pending" class="pending-area" aria-label="待处理的人工请求"></div>
+
+        <form id="compose" class="composer-card">
+          <div id="composer-mode-bar" class="composer-mode-bar" hidden>
+            <div class="mode-pills" role="group" aria-label="提交模式">
+              <button id="mode-followup" type="button" class="mode-pill active" aria-pressed="true">在当前会话继续追发（保留工作区与记忆）</button>
+              <button id="mode-new" type="button" class="mode-pill" aria-pressed="false">开启全新会话</button>
+            </div>
+          </div>
           <label for="goal-input" class="sr-only">任务要求</label>
-          <textarea id="goal-input" rows="4" placeholder="输入任务要求" required></textarea>
-          <div class="composer-footer"><span id="compose-hint">支持多段文字和换行</span>
+          <textarea id="goal-input" rows="3" placeholder="输入任务目标、限制条件与期望交付物…" required></textarea>
+          <div class="composer-footer">
+            <span id="compose-hint" class="compose-hint">Ctrl / ⌘ + Enter 发送</span>
             <div class="composer-actions">
               <label for="reasoning-effort" class="effort-label">思考强度</label>
-              <select id="reasoning-effort" aria-label="思考强度">
+              <select id="reasoning-effort" class="select-compact" aria-label="思考强度">
                 <option value="low" selected>轻度（推荐）</option>
                 <option value="none">关闭（极速）</option>
                 <option value="high">深度</option>
                 <option value="max">最强</option>
               </select>
-              <button id="send-task" type="submit" class="primary">发送任务</button>
-            </div></div>
+              <button id="send-task" type="submit" class="btn-primary">发送任务</button>
+            </div>
+          </div>
         </form>
       </footer>
     </main>
-    <aside class="detail" aria-label="运行详情">
-      <h2>运行详情</h2>
-      <div class="tabs" role="group" aria-label="详情分类">
-        <button class="tab active" data-tab="agents" aria-pressed="true">子代理</button>
-        <button class="tab" data-tab="workspace" aria-pressed="false">工作区</button>
-        <button class="tab" data-tab="deliveries" aria-pressed="false">交付物</button>
+
+    <!-- Right Inspector: Live Subagents, Workspace, Deliverables -->
+    <aside class="inspector" aria-label="运行详情面板">
+      <div class="inspector-header">
+        <h2>运行详情</h2>
+        <span id="inspector-summary" class="inspector-summary"></span>
+      </div>
+      <div class="tabs" role="tablist" aria-label="详情分类">
+        <button class="tab-btn active" role="tab" data-tab="agents" aria-selected="true">子代理</button>
+        <button class="tab-btn" role="tab" data-tab="workspace" aria-selected="false">工作区</button>
+        <button class="tab-btn" role="tab" data-tab="deliveries" aria-selected="false">交付物</button>
       </div>
       <div id="detail-body" class="detail-body"></div>
     </aside>
+  </div>
+
+  <!-- Wide Centered File & Deliverable Preview Modal -->
+  <div id="preview-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="preview-title" hidden>
+    <div class="modal-panel">
+      <header class="modal-header">
+        <div class="modal-title-wrap">
+          <h3 id="preview-title">文件预览</h3>
+          <span id="preview-meta" class="meta-chip"></span>
+        </div>
+        <div class="modal-actions">
+          <button id="preview-toggle-raw" type="button" class="btn-secondary btn-sm" hidden>查看源码</button>
+          <button id="preview-copy" type="button" class="btn-secondary btn-sm">复制内容</button>
+          <a id="preview-download" class="btn-secondary btn-sm" hidden download="">下载文件</a>
+          <button id="preview-close" type="button" class="btn-icon" aria-label="关闭预览">×</button>
+        </div>
+      </header>
+      <div id="preview-body" class="modal-body"></div>
+    </div>
   </div>
 </body>
 </html>

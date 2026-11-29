@@ -24,6 +24,7 @@ from time import monotonic
 
 from pydantic import ValidationError
 
+from moumou.adapters.llm import STREAM_CONTEXT
 from moumou.context.builder import LESSONS_HEADER, ContextAdmissionError
 from moumou.context.lineage import (
     AssignmentReferenceError,
@@ -627,9 +628,17 @@ class TaskRunner:
                     agent_id=agent.id, request_id=span.span_id, step=step,
                     request_estimated_tokens=estimated,
                 )
+                stream_token = STREAM_CONTEXT.set({
+                    "task_id": node.id,
+                    "role": role.name,
+                    "agent_id": agent.id,
+                    "request_id": span.span_id,
+                    "step": step,
+                })
                 try:
                     response = await self._chat(ctx.messages(), tool_specs, attempts)
                 finally:
+                    STREAM_CONTEXT.reset(stream_token)
                     span.payload["http_attempts"] = attempts
                 span.tokens_in = response.tokens_in
                 span.tokens_out = response.tokens_out
