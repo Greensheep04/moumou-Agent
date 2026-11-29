@@ -11,6 +11,7 @@ dependencies = [
 
 [project.optional-dependencies]
 p2 = ["rich>=13.7"]
+web = ["fastapi>=0.115", "uvicorn>=0.30"]
 dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.24",

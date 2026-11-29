@@ -125,7 +125,12 @@ async def test_invalid_plan_feedback_allows_correction_without_task_retry(
                     )
                 ]
             )
-        return LLMResponse(content="file written")
+        return LLMResponse(
+            tool_calls=[
+                ToolCall(id="finish", name="submit_result",
+                         args={"summary": "file written", "files": ["out.txt"]})
+            ]
+        )
 
     with Engine(
         FakeLLM(respond),

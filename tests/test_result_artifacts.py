@@ -155,7 +155,8 @@ async def test_invalid_export_batch_is_atomic_and_can_be_corrected(tmp_path, inv
         assert len(accepted) == 1 and accepted[0].payload["ok"] is True
 
 
-async def test_explicit_exports_merge_with_tool_artifacts_and_keep_recorded_deletion(tmp_path):
+async def test_published_list_is_the_declaration_not_the_tool_history(tmp_path):
+    """Tool writes stay diagnostic; only the explicit declaration is published."""
     case = load_cases(ROOT / "eval/tasks")[0]
     calls = 0
 
@@ -191,8 +192,11 @@ async def test_explicit_exports_merge_with_tool_artifacts_and_keep_recorded_dele
         await run.run()
         saved = run.repo.get(node.id)
         assert saved.status == "DONE", saved.error
-        assert saved.artifacts == ["generated.txt", "obsolete.txt", "existing.txt"]
+        # Declared files only, de-duplicated: a tool-deleted path and an
+        # undeclared file are diagnostics, not a handoff contract.
+        assert saved.artifacts == ["generated.txt", "existing.txt"]
         assert saved.artifacts.count("existing.txt") == saved.artifacts.count("generated.txt") == 1
+        assert "obsolete.txt" not in saved.artifacts
         assert "private.txt" not in saved.artifacts
         assert not (workspace / "obsolete.txt").exists()
         assert hashlib.sha256(existing.read_bytes()).hexdigest() == before
@@ -201,7 +205,7 @@ async def test_explicit_exports_merge_with_tool_artifacts_and_keep_recorded_dele
                    and event.payload["ok"] for event in run.trace.query(node.id))
 
 
-async def test_failed_acceptance_does_not_publish_declared_files_or_drop_tool_artifacts(tmp_path):
+async def test_failed_acceptance_publishes_nothing(tmp_path):
     case = load_cases(ROOT / "eval/tasks")[0]
     calls = 0
 
@@ -228,7 +232,9 @@ async def test_failed_acceptance_does_not_publish_declared_files_or_drop_tool_ar
         await run.run()
         saved = run.repo.get(node.id)
         assert saved.status == "DEAD"
-        assert saved.artifacts == ["generated.txt"]
+        # A rejected task publishes no version at all - neither the declared
+        # file nor the tool-written one.
+        assert saved.artifacts == []
         assert saved.result.files == ["existing.txt"]
         assert hashlib.sha256(existing.read_bytes()).hexdigest() == before
 

@@ -44,7 +44,7 @@ async def test_invalid_programmatic_quota_precedes_keys_and_output(
 
 
 @pytest.mark.parametrize("requested,effective", [
-    (None, 8000), (500, 500), (32768, 32768), (616000, 616000),
+    (None, 8000), (500, 500), (32768, 32768), (96000, 96000),
 ])
 def test_plan_records_opening_policy_without_keys_calls_or_session(
     tmp_path, monkeypatch, capsys, requested, effective,
@@ -59,11 +59,19 @@ def test_plan_records_opening_policy_without_keys_calls_or_session(
     if requested is not None:
         options += ["--opening-context-tokens", str(requested)]
     assert cli.main(options) == 0
-    policy = json.loads(capsys.readouterr().out)["opening_context_policy"]
+    preview = json.loads(capsys.readouterr().out)
+    policy = preview["opening_context_policy"]
     assert policy["requested_tokens"] == requested
     assert policy["effective_tokens"] == effective
-    assert policy["prompt_ceiling_tokens"] == 616000
+    assert policy["prompt_ceiling_tokens"] == 616_000
     assert policy["token_estimator_calibration"] == "preserved"
+    context = preview["context_policy"]
+    assert context["context_window"] == 1_000_000
+    assert context["max_output_tokens"] == 384_000
+    assert (context["effective_trigger"], context["effective_target"],
+            context["max_request_tokens"], context["max_tool_result_chars"]) == (
+        600_000, 400_000, 610_000, 8_192,
+    )
     assert not output.exists()
 
 

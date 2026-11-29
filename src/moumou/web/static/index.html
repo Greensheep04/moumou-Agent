@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Moumou Agent</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="rail" aria-label="会话">
+      <div class="brand"><span class="mark">M</span><span>Moumou Agent</span></div>
+      <button id="new-task" class="primary">＋ 新建任务</button>
+      <details class="attach">
+        <summary>打开已有运行</summary>
+        <form id="open-run">
+          <label for="run-path">运行目录</label>
+          <input id="run-path" placeholder="输入目录路径" required autocomplete="off">
+          <p id="history-root" class="path"></p>
+          <button class="plain" type="submit">打开</button>
+        </form>
+      </details>
+      <h2>会话</h2>
+      <nav id="runs" aria-label="历史会话"></nav>
+    </aside>
+    <main class="conversation" aria-label="任务对话">
+      <header class="top">
+        <div class="heading">
+          <h1 id="run-title">新建任务</h1>
+          <div class="run-meta"><span id="run-status" hidden></span><span id="connection"></span></div>
+        </div>
+        <div class="run-actions">
+          <label for="scenario" class="sr-only">场景</label>
+          <select id="scenario" hidden></select>
+        </div>
+      </header>
+      <div id="error" class="error" role="status" hidden></div>
+      <section id="thread" class="thread" aria-label="对话记录">
+        <div id="welcome" class="welcome">
+          <span class="mark large">M</span>
+          <h2>今天想完成什么？</h2>
+          <p>写下任务目标、限制和希望收到的结果。</p>
+        </div>
+        <div id="goal" hidden></div>
+        <div id="activity" aria-label="运行进度"></div>
+        <div id="answers" aria-label="最终答复"></div>
+      </section>
+      <footer class="composer">
+        <div id="run-controls" class="run-controls" hidden>
+          <p id="current-activity" class="current-activity"></p>
+          <button id="stop" type="button" class="plain stop" hidden>停止运行</button>
+        </div>
+        <div id="pending" aria-label="需要你处理"></div>
+        <form id="compose">
+          <label for="goal-input" class="sr-only">任务要求</label>
+          <textarea id="goal-input" rows="4" placeholder="输入任务要求" required></textarea>
+          <div class="composer-footer"><span id="compose-hint">支持多段文字和换行</span>
+            <button id="send-task" type="submit" class="primary">发送任务</button></div>
+        </form>
+      </footer>
+    </main>
+    <aside class="detail" aria-label="运行详情">
+      <h2>运行详情</h2>
+      <div class="tabs" role="group" aria-label="详情分类">
+        <button class="tab active" data-tab="agents" aria-pressed="true">子代理</button>
+        <button class="tab" data-tab="workspace" aria-pressed="false">工作区</button>
+        <button class="tab" data-tab="deliveries" aria-pressed="false">交付物</button>
+      </div>
+      <div id="detail-body" class="detail-body"></div>
+    </aside>
+  </div>
+</body>
+</html>

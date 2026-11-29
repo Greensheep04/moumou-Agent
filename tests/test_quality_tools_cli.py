@@ -156,7 +156,7 @@ async def exercise(tmp_path, monkeypatch, *, transport, reasoning_effort=None):
 
     settings = LLMSettings(api_key="offline-controller-key", model="offline-requested-model",
                            base_url="https://offline.invalid", timeout_s=1)
-    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls: settings))
+    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls, profile=None: settings))
     monkeypatch.setattr("moumou.config.load_dotenv", forbid)
     monkeypatch.setattr("httpx.AsyncClient", forbid)
     monkeypatch.setattr("httpx.Client", forbid)

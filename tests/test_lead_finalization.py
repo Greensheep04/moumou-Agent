@@ -262,7 +262,12 @@ async def test_failed_provider_handoff_is_not_described_as_successful(tmp_path):
                     )
                 ]
             )
-        return LLMResponse(content="written")
+        return LLMResponse(
+            tool_calls=[
+                ToolCall(id="finish", name="submit_result",
+                         args={"summary": "written", "files": ["out.txt"]})
+            ]
+        )
 
     with Engine(
         FakeLLM(respond),

@@ -67,6 +67,34 @@ async def test_actual_unicode_slice_receipt_has_file_and_byte_coordinate_identit
     assert quote not in result.stdout and "evidence_excerpt" not in payload
 
 
+async def test_batch_keeps_each_receipt_bound_to_its_artifact_version(tmp_path):
+    quote = "An actual source quotation."
+    _, ctx, tool, metadata = setup(tmp_path, quote)
+    raw = quote.encode()
+    (ctx.workspace / "article.md").write_bytes(raw)
+    (ctx.workspace / "second.md").write_bytes(raw)
+    first = request(metadata, quote, expected_artifact_sha256=digest(raw))
+    second = {**first, "path": "second.md"}
+    result = await tool.run({"checks": [first, second]}, ctx)
+    receipts = decode(result)["checks"]
+    assert result.ok and all(item["lexical_match"] for item in receipts)
+    ids = [item["check_id"] for item in receipts]
+    assert len(set(ids)) == 2
+    assert [item["check_id"] for item in tool.audit_records()["records"]] == ids
+    changed = raw + b"\nNew note."
+    (ctx.workspace / "second.md").write_bytes(changed)
+    stale = await tool.run({"checks": [second]}, ctx)
+    assert not stale.ok
+    assert decode(stale)["checks"][0]["reason"] == "artifact_sha256_mismatch"
+    repaired = await tool.run({"checks": [
+        {**second, "expected_artifact_sha256": digest(changed)},
+    ]}, ctx)
+    assert repaired.ok
+    records = tool.audit_records()["records"]
+    assert records[-1]["artifact"]["sha256"] == digest(changed)
+    assert records[0]["artifact"]["sha256"] == digest(raw)
+
+
 async def test_caller_cannot_substitute_correct_quote_for_different_disk_text(tmp_path):
     _, ctx, tool, metadata = setup(tmp_path, "will increase 12.5%")
     actual = "has decreased 92.5%"

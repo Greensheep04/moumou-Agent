@@ -76,7 +76,13 @@ async def test_seed_is_visible_in_child_and_repair_delivers_to_clean_parent(tmp_
             return LLMResponse(tool_calls=[ToolCall(id="w", name="apply_patch", args={
                 "path": "calc.py", "old": "return a - b", "new": "return a + b"
             })])
-        return LLMResponse(content="fixed")
+        # The repaired file is only handed over when it is declared.
+        return LLMResponse(
+            tool_calls=[
+                ToolCall(id="s", name="submit_result",
+                         args={"summary": "fixed", "files": ["calc.py"]})
+            ]
+        )
 
     task = fixture(setup={"calc.py": "def add(a, b):\n    return a - b\n"}, acceptance=[
         Acceptance(kind="file_contains", target="calc.py", expect=r"return a \+ b")
@@ -170,7 +176,12 @@ async def test_git_evaluation_reports_conflict_without_losing_target(tmp_path):
             return LLMResponse(tool_calls=[ToolCall(id="w", name="write_file", args={
                 "path": "same.txt", "content": "A" if "role: python_dev" in system else "B"
             })])
-        return LLMResponse(content="written")
+        return LLMResponse(
+            tool_calls=[
+                ToolCall(id="s", name="submit_result",
+                         args={"summary": "written", "files": ["same.txt"]})
+            ]
+        )
 
     result = await run_once(fixture(), FakeLLM(conflicting), tmp_path, 0, workspace_backend="git")
     assert result.done == 3 and result.dead == 0

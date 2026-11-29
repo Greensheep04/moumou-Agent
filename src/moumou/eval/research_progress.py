@@ -76,10 +76,16 @@ class TeacherResearchProgress:
     def bind(self, repo, workspaces, trace):
         if self._repo is not None:
             raise ValueError("research progress is already bound")
+        self.bind_workspaces(workspaces)
+        self._repo, self._trace = repo, trace
+
+    def bind_workspaces(self, workspaces):
         paths = {actor: Path(path).resolve() for actor, path in workspaces.items()}
         if not paths or len(set(paths.values())) != len(paths):
             raise ValueError("research progress needs distinct role workspaces")
-        self._repo, self._workspaces, self._trace = repo, paths, trace
+        if self._workspaces is not None and paths.keys() != self._workspaces.keys():
+            raise ValueError("research progress phase requires the same actors")
+        self._workspaces = paths
 
     def _key(self, task_id, actor, workspace):
         if self._repo is None:
@@ -223,9 +229,11 @@ class _ProjectedTool:
                                   "blocker. Use refresh=true if earlier text is unavailable.")
             full = refresh or (self.name == "read_source" and not repeated)
             emitted = result if full else result.model_copy(update={"stdout": _json(projection)})
+            # This is a zero-duration task preparation marker, not an extra tool
+            # invocation or memory observation. Keep the existing trace contract.
             self.owner._trace.record(
-                task_id=ctx.task_id, agent_id=ctx.agent_id, kind="research_progress",
-                name="tool_output_prepared", tool=self.name, evidence_identity=identity,
+                task_id=ctx.task_id, agent_id=ctx.agent_id, kind="task",
+                name="research_progress_prepared", tool=self.name, evidence_identity=identity,
                 repeated_evidence=repeated, explicit_refresh=refresh,
                 native_stdout_characters=len(result.stdout),
                 projected_stdout_characters=len(emitted.stdout),
