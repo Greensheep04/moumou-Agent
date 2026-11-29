@@ -1,5 +1,7 @@
 # 08 · 性能慢跑深度诊断、历史踩坑独立复盘与提速路线图
 
+[简体中文](08-performance-and-tech-debt.md) · [English](08-performance-and-tech-debt.en.md)
+
 > **核心问题**：使用同一个官方模型 `deepseek-flash` 完成教师 Mid Test，外部对照组单任务约 **3–5 分钟**、单场景（2 题）约 **10 分钟**；而本项目三场景最终复测耗时 **20.5–34.6 分钟**（剔除人工等待后纯执行仍需 **18.1–26.9 分钟**），约为对手的 **2–3 倍**。
 > **基准数据源**：`runs/moumou-mid-test-20261122/runs/retest/` 下三次官方通过运行（`scenario-1-lead-policy-20261124-212813`、`scenario-2-time-policy-20261124-152617`、`scenario-3-20261124-163156`）与 `runs/browser-ui-verification/app-runs/`。
 
@@ -227,3 +229,26 @@
   1. **评测一致性红线**：正式评测要求同一组实验严格绑定单一冻结源码指纹（`source_sha256`）；若 Task 1 用旧版、修 Bug 后 Task 2 用新版续跑，会产生口径混杂的脏数据；
   2. **脏上下文污染风险**：框架触发异常前，模型对话历史与工作区往往已充满绕过旧 Bug 的妥协操作，强行从半路续跑反而会延续错误路径；
   3. **投入产出比**：运行中局部恢复（`submit_plan(replaces/resume)` 保留已通过兄弟节点，如 R6 场景三 Task 2 仅用 1.5 分钟局部替换 `t2.deck`）+ 63 秒网络抗抖动重试 + 5.2–7.5 分钟的单题纯执行速度，已经覆盖了 95% 以上的真实容错需求，架构保持干净可审计。
+
+#### 踩坑七 · 桌面浏览器工作台（Browser Desktop UI）调试与前后端协同踩坑实录
+在将浏览器端从早期简陋原型升级为正式桌面工作台（`fbc3009` → `e49036f`）的过程中，前后端实机联调又集中暴露出 6 类典型 Web 工程坑，现一并归档：
+1. **父页面严格 CSP 导致 HTML 幻灯片 `<iframe srcdoc>` 黑屏无脚本**
+   - **现象**：在居中预览弹窗内通过 `iframe.srcdoc` 渲染老师半导体题的交互式 `semis_outlook_deck.html` 时，页面呈纯黑屏且切页按钮完全失效。
+   - **根因**：`srcdoc` iframe 会直接继承主页面 `server.py` 下发的严格 CSP（`script-src 'self'`），从而静默拦截幻灯片 HTML 里的内联 `<script>`。
+   - **修复**：新增独立的只读端点 `GET /api/runs/{id}/artifact-html` 与 `/workspace-html`，返回专属沙盒 CSP（`default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'`），前端以 `<iframe sandbox="allow-scripts">` 加载，既完整保留翻页交互又严格隔绝外链和父文档访问。
+2. **SSE 高频刷新导致工作区文件列表每 `0.65s` 跳回顶部**
+   - **现象**：打开右侧「工作区」浏览文件时，只要后台子代理有事件更新，目录树和滚动条就会反复抖动重刷。
+   - **根因**：前端 `renderDetail()` 依赖整个 `tasks` 快照的 `updated_at`，每次 SSE 推送都销毁并重建 `#file-list`。
+   - **修复**：工作区页签改为仅按 `owners`（有工作区的子代理 ID/角色列表）做 `ownerKey` 差量比对，并在终态会话推送完最终快照后立即关闭 SSE 连接，彻底消除抖动与空闲轮询。
+3. **Flex 列布局高度塌陷 + CSS Grid 抽屉折叠残留高度**
+   - **现象**：右侧「交付物」展开长列表时卡片被压扁裁切；自定义子代理抽屉改用 CSS Grid `0fr -> 1fr` 动画时在部分浏览器中折叠后仍残留空白高度。
+   - **修复**：对 `.detail-body > *` 显式设置 `flex-shrink: 0` 防止 Flex 压缩；对所有 CSS Grid 动画内层容器（`.subagent-drawer-inner`、`.work-trail-drawer-inner`）显式加上 `min-height: 0; overflow: hidden;`。
+4. **碎片化思考框与工具框导致对话流视觉过载**
+   - **现象**：模型在一轮任务中反复执行「思考 → 调工具 → 思考 → 调工具」时，页面垂直堆叠 6–10 个带边框的圆角卡片，遮挡正文与交付结果。
+   - **修复**：取消外层卡片边框，将连续的流式思考（thinking）、工具执行与进度里程碑彻底合并为一条极简无边框工作轨迹（`.work-trail`）：运行中单行实时滚动当前最新动作与动态计时（`33s ›`），完成后收拢为平静摘要，点击平滑向下展开按时间线查看完整思路与工具明细。
+5. **停服孤儿 Worker 进程与 `llm` 开始/结束 Key 错配**
+   - **现象**：重启 `moumou.web` 后正在运行的子进程脱管变孤儿、前端退化为无法停止的 `last_saved`；且 `llm_request_started` 与 `llm` 结束事件使用不同 Key 导致时间线出现重复行。
+   - **修复**：在 `server.py` 接入 FastAPI `lifespan` 停服钩子自动终止残留 Worker 并回收已退出进程；统一 `view.py` 中 `llm` 生命周期 Key 并对子代理聚合真实 `llm_calls / tool_calls / elapsed_s`。
+6. **虚拟环境与工作目录常见部署坑**
+   - **现象**：在默认目录 `~` 执行 `.venv/bin/python -m moumou.web` 报 `No such file or directory`，或仅安装基础依赖未装 `[web]` 可选组导致缺 `uvicorn` / `fastapi`。
+   - **修复**：在 `pyproject.toml` 明确提供 `[web]` 可选依赖组并在中英文 README 给出完整 `cd` + `pip install -e ".[web,p2,dev]"` + `.env` 配置步骤。

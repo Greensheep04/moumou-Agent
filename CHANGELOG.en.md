@@ -4,18 +4,42 @@
 
 [简体中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
-## 2026-11-30 · Browser UI Integration, End-to-End Speedup & 6/6 Verified Mid Test Release
+## 2026-11-30 · Final Desktop Release: Browser Workbench GUI, End-to-End Speedup & 6/6 Mid Test + Final Test Validation
 
-Safely merged the FastAPI + SSE Browser UI baseline (`codex/browser-ui@a998108`) onto `main` while preserving the full regression test suite and `eval/tasks/` benchmark, delivered the complete P0/P1 speedup suite and R1–R6 hardening fixes, and passed **6/6 Mid Test root tasks** on one frozen codebase.
+> **Complete delta since GitHub `origin/main@c96fab2`** (20+ commits on `main`): Built and refined the full Browser Desktop Workbench GUI from scratch, delivered the complete P0/P1 runtime speedup suite and R1–R6 hardening fixes, passed **6/6 Mid Test root tasks** on one frozen codebase, and validated **Final Test Task Package 3** end-to-end inside the Browser Desktop Workbench.
 
-### Key Highlights
-- **Browser UI & Runtime Alignment**: Integrated `src/moumou/web/` with a reasoning-effort selector (`low` default), decision timeline badges, bounded `revise` loop, `background_reflection`, `execution_progress`, manual `fs_delete` approval enforcement, and terminal SSE auto-stop.
-- **Speedup & Parallel Orchestration**: Default `reasoning_effort="low"` with `reasoning_content` preservation, SSE streaming with per-attempt `180s` timeout / `30s` idle / `10s` connect / `max_retries=5` + socket pool reset, intra-turn concurrent read-only tools, per-URL `read_source` dedup, batch `apply_patch` / `verify_source_quote` / `verify_artifact_quote`, lean parallel `dev -> [qa || release] -> lead` DAG, `.moumou-tmp/` log isolation, and runtime environment summary (eliminating `pip` trial-and-error approvals).
-- **HITL & Hardening**: Decoupled `ask_human.options` so `A/B/C` shortcuts and free-text constraints always work; `FileHuman(retry_invalid=True)` quarantining; bounded incremental `revise`; macOS `sandbox-exec` ancestor metadata fix (SQLite) & `PYTEST_ADDOPTS` rootdir pin; cross-task QA inheritance (`_inherited_qa_covered`); ancestor webroot static asset resolution in `delivery_quality.py`; plan-time `json_key` colon validation.
+### 1. New Browser Desktop Workbench GUI (`src/moumou/web/`)
 
-### Verification
-- **Offline regression**: `pytest tests -q` — **1,848 passed, 59 skipped, 0 failed**.
-- **Mid Test R6 (official `deepseek-flash`, `reasoning_effort="low"`)**: **6/6 DONE, 6/6 machine accepted, 6/6 independently verified (`human_accepted`)**; total pure execution **43.86 min** vs **70.8 min** baseline (**S1 12.98m -50%, S2 13.29m -51%, S3 17.59m**), total LLM calls **383** vs **1,149** (**-66.7%**), **0 timeouts / 0 retries / 0 manual tool approvals**, **93.6%** prefix cache hit rate.
+1. **End-to-End Live Streaming Thinking & Unified Borderless Work Trail**
+   - Added `STREAM_CONTEXT` and optional `on_stream_event` hooks in `adapters/llm.py`, bound `task_id / role / request_id / step` in `orchestrator/worker.py`, and recorded concise `args_preview` / `output_preview` in `orchestrator/gate.py` for web runs;
+   - Added throttled, secret-scrubbed `LiveStreamWriter` (`live-stream.jsonl`) in `web/worker.py` and `0.25s` active SSE streaming in `web/server.py` (with automatic SSE termination on terminal runs);
+   - Merged consecutive thinking turns, tool executions, and milestones into a **single borderless unified work trail (`.work-trail`)** in the center thread: displays live latest activity and a live timer (`33s ›`) while running, settles into a quiet summary on completion, and springs open smoothly to show the full chronological trajectory and thinking prose.
+2. **Interactive Subagent Monitor, Sliding Tabs, Flicker-Free Workspace & Safe Wide Preview**
+   - Enriched `web/view.py` with per-subagent live stats (`llm_calls`, `tool_calls`, `elapsed_s`, `active_tool`, `last_args`, `files_count`, `result_summary`);
+   - Added a smooth sliding pill indicator across the right inspector's three tabs (`Subagents / Workspace / Deliverables`); upgraded subagent cards with CSS Grid spring drawers, mini-event logs, raw prompts, and **Focus This Agent** filtering;
+   - Eliminated the `0.65s` workspace-tab flicker via owner-list diffing; built a zero-dependency XSS-safe Markdown renderer and wide preview modal; added sandboxed `/api/runs/{id}/artifact-html` and `/workspace-html` endpoints (inline-only CSP inside `<iframe sandbox="allow-scripts">`) for interactive HTML slide decks.
+3. **Same-Session Multi-Phase Follow-Up & Warm Desktop Aesthetics**
+   - Added `POST /api/runs/{id}/followup` so users can send Phase 2 / Phase 3 follow-up goals within the same `web_run` session (inheriting workspace files and team memory), with a bottom composer mode bar (`Follow-Up / New Session`);
+   - Crafted a zero-build native HTML/CSS/JS workbench following Anthropic's `frontend-design` principles: warm parchment-cream light mode (`#FAF8F4` / `#D97757` terracotta orange) + warm espresso dark mode toggle, blinking cute robot avatar logo, animated upward pop-up reasoning-effort selector (`none / low / high / max`, persisted), and tactile micro-interactions;
+   - Added FastAPI `lifespan` worker cleanup to eliminate orphan subprocesses on server stop; fixed manual-mode `fs_delete` policy enforcement, non-UTF-8 preview HTTP 500s, stale error banners, and `llm` start/finish key mismatches.
+
+### 2. Core Runtime Speedup Suite & Parallel Orchestration (P0/P1)
+
+- **Tiered Reasoning & Resilient Streaming**: Official `deepseek` profile defaults to `reasoning_effort="low"` while preserving intra-turn `reasoning_content`; full SSE streaming with 4-layer timeouts (`10s` connect, `30s` idle read, `180s` per-attempt, `max_retries=5` with `1/2/4/6s` backoff) plus socket-pool reset on transport or in-stream errors;
+- **Intra-Turn Concurrency & Batch Tools**: Concurrent `asyncio.gather` execution of approval-free read/network tools; per-URL `read_source` deduplication; pooled `web_search` HTTP clients; pruned dead tools and role-scoped toolsets; batch atomic `apply_patch(edits=[...])`, 12-item batch `verify_source_quote`, single-read `verify_artifact_quote`, and lightweight stat fingerprints in `tools/execution.py`;
+- **Lean Parallel DAG & Prompt Convergence**: Unlocked true parallel `dev -> [qa || release] -> lead` orchestration; isolated temporary logs in `.moumou-tmp/` and dynamic test outputs in `acceptance_files`; reused passed QA machine-acceptance evidence and injected runtime environment summaries to eliminate `pip` trial-and-error approvals.
+
+### 3. HITL Ergonomics & R1–R6 Sandbox/Acceptance Hardening
+
+- **Low-Friction HITL & Bounded Rework**: Decoupled `ask_human.options` across CLI / TUI / Web (`A/B/C` shortcuts + free-text constraints always accepted); `FileHuman(retry_invalid=True)` quarantining into `rejected/` without killing tasks; bounded incremental `revise` rework loop across CLI, TUI, and Web;
+- **macOS `sandbox-exec` & Delivery Closure Fixes**: Granted `file-read-metadata` along `private_root -> work` ancestors (fixing Python 3.14 SQLite `SQLITE_CANTOPEN`); injected `PYTEST_ADDOPTS` rootdir pinning to prevent host `pyproject.toml` `PermissionError`; added cross-task QA inheritance (`_inherited_qa_covered()`); plan-time `json_key` colon validation; ancestor-chain static asset resolution in `delivery_quality.py`; wall-clock `<20%` `budget_wrapup` and `<=min(30s,10%)` `submission_only` soft closeout.
+
+### 4. Documentation & Verification
+
+- **Bilingual Documentation Sync**: Updated Chinese and English [README](README.md) / [README.en.md](README.en.md), [Changelog](CHANGELOG.md) / [CHANGELOG.en.md](CHANGELOG.en.md), [UI & Browser Workbench Technical Guide](docs/modules/06-ui-and-browser.md) / [English](docs/modules/06-ui-and-browser.en.md), [Performance & Engineering Pitfalls](docs/modules/08-performance-and-tech-debt.md) / [English](docs/modules/08-performance-and-tech-debt.en.md), [Status](docs/STATUS.md) / [English](docs/STATUS.en.md), and [Retest Guide](docs/RETEST-GUIDE.md).
+- **Offline Regression & Live UI Checks**: `pytest tests -q` — **1,851 passed, 59 skipped, 0 failed** (including real macOS `sandbox-exec` SQLite/`pytest` and Web UI streaming/preview/follow-up suites); `node --check src/moumou/web/static/app.js` clean; live browser verification passed with 0 console/CSP/network errors.
+- **Mid Test R6 (official `deepseek-flash`, `reasoning_effort="low"`)**: **6/6 DONE, 6/6 machine accepted, 6/6 independently verified (`human_accepted`)**; pure execution **43.86m** vs **70.8m** baseline (**S1 12.98m -50%, S2 13.29m -51%, S3 17.59m**), total LLM calls **383** vs **1,149** (**-66.7%**), **0 timeouts / 0 retries / 0 manual tool approvals**, **93.6%** average prefix cache hit rate.
+- **Final Test Validation (Task Package 3: Campus Accessibility News Report)**: Executed and verified live inside the Browser Desktop Workbench — 491-word article (447-word body, within 400–500), 109-word social summary (within 80–120), explicit mock disclosure, and complete claim-by-claim `source_ledger.md`.
 
 ---
 

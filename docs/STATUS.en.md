@@ -2,7 +2,9 @@
 
 [简体中文](STATUS.md) · [English](STATUS.en.md)
 
-Status updated on 2026-11-18; runtime stop cutoff is 14:52. Implementation, source-bound framework regression
+**Latest Mainline Baseline (Updated 2026-11-30, `main` Final Desktop Release)**: Completed the **Browser Desktop Workbench** (`src/moumou/web/` — warm parchment-cream & terracotta dual themes, unified borderless live work trail, interactive subagent monitor & focus filter, same-session multi-phase follow-up, Markdown & sandboxed HTML slide wide preview modal, upward pop-up reasoning-effort picker), P0/P1 end-to-end speedup suite, and R1–R6 hardening. Offline framework regression: **1,851 passed / 59 skipped / 0 failed**. Same-codebase Mid Test R6 on official `deepseek-flash` (`reasoning_effort="low"`): **6/6 root tasks `DONE`, 6/6 machine accepted, 6/6 independently verified** (`43.86m` pure execution vs `70.8m` baseline; `383` vs `1,149` LLM calls `-66.7%`; `0` timeouts / `0` retries / `0` manual tool approvals; `93.6%` prefix cache hit). Final Test Task Package 3 (Campus Accessibility News Report) executed and verified live inside the Browser Desktop Workbench. See [Changelog](../CHANGELOG.en.md), [UI & Browser Workbench](modules/06-ui-and-browser.en.md), and [Performance & Engineering Pitfalls](modules/08-performance-and-tech-debt.en.md).
+
+Historical checkpoint retained below (2026-11-18): Status updated on 2026-11-18; runtime stop cutoff is 14:52. Implementation, source-bound framework regression
 and instructor content acceptance are separate. This page does not certify another
 member's sign-off. The [performance and verification report](PERFORMANCE.en.md) is
 the authority for published baselines, frozen live runs and subsequent fixes.

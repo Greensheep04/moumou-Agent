@@ -35,7 +35,7 @@ flowchart LR
 | Orchestration | `src/moumou/orchestrator/` | State transitions, scheduling, delegation, approvals and acceptance |
 | Context and memory | `src/moumou/context/`, `src/moumou/memory/` | Admission, compaction, retrieval, reflection and scoring |
 | Tools and workspaces | `src/moumou/tools/`, `src/moumou/sandbox/`, `src/moumou/workspace/` | Files, subprocesses, Git, search and artifact integration |
-| Interaction adapters | `src/moumou/adapters/`, `src/moumou/eval/human.py` | Channel/HumanIO adapters and recorded dialogue |
+| Interaction adapters | `src/moumou/adapters/`, `src/moumou/eval/human.py`, `src/moumou/web/` | LLM (SSE streaming & 4-layer timeout retries), Channel/HumanIO adapters, FastAPI + SSE Browser Desktop Workbench, and recorded dialogue |
 | Trace storage | `src/moumou/trace/recorder.py`, `src/moumou/store/trace.py` | Journal, exact-task queries and SQLite recovery |
 | Formal evaluation | `src/moumou/eval/` | Original sources, continuing teams, accounting and offline evidence |
 

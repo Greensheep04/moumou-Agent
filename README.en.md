@@ -2,261 +2,177 @@
 
 [简体中文](README.md) · [English](README.en.md)
 
-Moumou turns a human request into a group of cooperating agents. Agents delegate
-work, use private workspaces, ask people for clarification or approval, and retain
-experience for later tasks. Formal evaluation uses the instructor's continuing
-team conversations.
+Moumou is a multi-agent collaboration framework built around controlled context budgets, sandboxed tool execution, and Human-in-the-Loop (HITL) collaboration. It decomposes human goals into parallel/serial task DAGs, delegates specialist roles into isolated private workspaces, pauses for clarification, risky-action approval, and delivery review, and persists role-scoped experience and full audit traces.
 
-Stack: Python 3.11+ · asyncio · SQLite · Pydantic v2 · course DeepSeek / HKGAI API.
-General documents use Markdown or plain text; the instructor's semiconductor task
-explicitly requires HTML slides.
+**Stack**: Python 3.11+ · asyncio · SQLite · Pydantic v2 · FastAPI + Uvicorn + SSE (zero-build native HTML/CSS/JS desktop workbench) · DeepSeek / course HKGAI API · Tavily / SerpApi web search.
 
-## Start here
+> **2026-11-30 Mainline Final Baseline (`main`)**:
+> - **Browser Desktop Workbench (`src/moumou/web/`)**: Warm parchment-cream & terracotta-orange aesthetic (light + warm espresso dark mode), unified borderless live work trail (merging consecutive thinking, tool steps, and milestones into a single quiet status line with spring expansion), interactive subagent live monitor with one-click focus filtering, same-session multi-phase follow-up (`POST /api/runs/{id}/followup`), zero-dependency Markdown renderer, sandboxed HTML slide preview modal, and upward pop-up reasoning-effort picker.
+> - **End-to-End Speedup & Hardening (P0/P1 + R1–R6)**: Offline regression **1,851 passed / 59 skipped / 0 failed**; same-codebase Mid Test validation on official `deepseek-flash` (`reasoning_effort="low"`) achieved **6/6 root tasks `DONE`, 6/6 machine acceptance `true`, 6/6 independent quality verification passed** (`43.86m` pure execution vs `70.8m` baseline; `383` total LLM calls vs `1,149` **`-66.7%`**; `0` timeouts / `0` retries / `0` manual tool approvals; `93.6%` average prefix cache hit rate); Final Test Task Package 3 (Campus Accessibility News Report) executed and verified live via the Browser Desktop Workbench.
+> - See [Changelog](CHANGELOG.en.md), [UI & Browser Workbench Technical Guide](docs/modules/06-ui-and-browser.en.md), and [Performance & Engineering Pitfalls](docs/modules/08-performance-and-tech-debt.en.md).
 
-| Need | Guide |
-| --- | --- |
-| Install and configure the runtime | [Setup](docs/SETUP.en.md) |
-| Run instructor tasks and interpret outcomes | [Evaluation](docs/EVAL.en.md) |
-| Prepare the final submission and evidence | [Delivery checklist](docs/DELIVERY.en.md) |
-| Understand routing, memory and isolation | [Architecture](docs/ARCHITECTURE.en.md) |
-| Integrate another module | [Interfaces](docs/INTERFACES.en.md) · [Team responsibilities](docs/roles/TASKS.en.md) |
-| Check verified versions and outstanding acceptance | [Performance and verification](docs/PERFORMANCE.en.md) |
+---
 
-The working tree `79a0dbaa…`, validated on November 19, recorded 1779 passes,
-8 skips and zero Ruff diagnostics. Software, news and fund were each attempted; all
-three Task1 roots ended DEAD after pre-body HTTP502, and no Task2 ran. Formal files
-and new Tavily requests were zero; content quality remains unknown. Testing is
-paused at the user's request, and the cause of 502 is unconfirmed. See
-[performance](docs/PERFORMANCE.en.md) for execution identities, profiles and evidence.
+## 1. Quick Start & Deployment (5 Minutes)
 
-Earlier that day, `73e1c969…` recorded 1728 passes, 8 skips and zero Ruff diagnostics.
-Its software Task1 subsequently failed with HTTP502 and no formal files; Task2 did
-not run. That sealed record remains separate from the later three-scenario attempts.
+### Step 1: Clone & Install Dependencies
 
-The earlier working tree validated on 2026-11-19, source `16981d95…`, recorded
-1668 passed, 8 skipped and zero Ruff diagnostics. Its assisted NewsTask1 trial
-ended agent-root DONE with ten formal files, but content qualifications and unknown
-human quality remain. This is not same-source acceptance of all six instructor
-goals. See the [versioned results](docs/PERFORMANCE.en.md).
+Requires **Python 3.11+**. Install the `web` extra (Browser Desktop Workbench) and `dev` extra (test suite); optionally add `p2` for the Rich terminal UI:
 
-As of 2026-11-18, original published `085b12e`, research-reuse source `e59ee40c…`
-and assisted revisions on `6a830670…` retain separate evidence. Fund1 on 6a formally
-delivered four files but still needs content corrections. The revised news Task1
-and Fund2 roots ended DEAD after HTTP 504 errors, with zero formal exports. The
-seven news Task1 child candidates support the core content on independent review;
-they are still not a formal delivery. That news run never started Task2.
-Human-quality decisions remain unknown.
+```zsh
+# 1. Clone the repository
+git clone https://github.com/Greensheep04/moumou-Agent.git
+cd moumou-Agent
 
-Published baseline source `be0d3f57…` completed full native Windows Conda `nlp` regression:
-1613 passed, 8 skipped, 0 failures/errors and zero Ruff diagnostics. Pytest took
-180.15s (wrapper 180.562s), with unchanged source/tests. Failed-input recovery is
-limited to a parent's own children after all dependencies finish, retaining the
-wakeup limit and propagating failures to a fixed point. It does not bypass quality
-checks. Its assisted NewsTask1 retest naturally ended DEAD after 4202.906s with
-zero formal exports and unknown quality. The repaired scheduler prevented the
-failed checker's downstream editor from running and allowed the parent to recover;
-the recovery plan still omitted required file handoffs. Four streamed requests
-returned large amounts of ordinary content but no complete finish before their
-deadlines. Candidate review also found stale time framing, an unsupported causal
-claim and incomplete final editorial review. These failures remain separate from
-framework regression; see [performance](docs/PERFORMANCE.en.md).
+# 2. Create and activate a virtual environment (macOS / Linux)
+python3 -m venv .venv
+source .venv/bin/activate
 
-Historical checkpoint `556d78fc…` completed the native Windows Conda `nlp` full framework
-regression: 1601 passed, 8 skipped, 0 failures/errors and zero Ruff diagnostics.
-Pytest took 178.56s (wrapper 178.938s); source and tests stayed unchanged across
-checks. This includes the bounded native-receipt handoff between direct
-dependencies, verification guidance and explicit school-stream reasoning option.
-Its assisted NewsTask1 trial, using explicit stream/none, six reused public records
-and no new Tavily allowance, was stopped by the operator after reporter token-budget
-exhaustion/retry exposed a P1 bug that released dependency consumers too early.
-The unchanged raw manifest still says `running`; no final Task1 result, export
-snapshot or stream sidecar was produced. This is an interrupted failure baseline,
-with unknown content quality, not a naturally closed DEAD result or verified
-zero-file export. That interrupted baseline remains separate from the later
-naturally failed retest. Framework regression is not a teacher-task
-pass or proof of a general HTTP504 fix. See [performance](docs/PERFORMANCE.en.md)
-for the separate stop evidence and versioned outcomes.
+# 3. Install core package + Browser GUI (FastAPI / Uvicorn) + Rich TUI + test tools
+python -m pip install -e ".[web,p2,dev]"
+```
 
-Historical checkpoint `8bc0c2ca…` recorded 1538 passed, 8 skipped, 0 failed
-and zero Ruff diagnostics; pytest took 179.14s (wrapper 179.734s), with stable source/tests across
-checks. The formal entry now registers `verify_artifact_quote` for actual file
-slices and `source_access_audit` for recorded access, and binds receipts to final
-exported file versions. Streaming is optional; the default remains `buffered`.
-Three short school SSE checks succeeded: text, tool assembly and a tool-result
-round trip. They establish those small-input capabilities, not an HTTP504 fix. The first assisted NewsTask1 run on that historical checkpoint ended DEAD after two local
-reasoning-only stream timeouts; its three subtasks completed but formal exports
-remain zero. Human quality remains unknown. See [evaluation](docs/EVAL.en.md) and
-[interfaces](docs/INTERFACES.en.md) for integration and evidence fields.
-
-Historical combined source `8f7f8d23…` retains its separate 1354 passed, 8 skipped,
-0 failed, zero-Ruff record and actual assisted-run evidence. Its three November 18
-context-assisted runs ended: Fund1 DONE with four
-formal files but two remaining content corrections; News1 and Fund2 roots DEAD after
-HTTP504 with zero formal exports, leaving that news Task2 unstarted. Forensic content
-and candidate-browser checks do not change those failures; human quality remains unknown.
-A separate original-News2→supplementary-S2T1 run ended DONE with three formal files,
-with independent review supporting the core corrections and recommending two editorial
-clarifications; it is not continuous original Task2. At the
-November 18 14:52 cutoff all model backends and Rich UIs of that assisted round had stopped.
-Human quality remains null.
-See [performance](docs/PERFORMANCE.en.md). Lexical matches, recorded source access
-and framework regression do not establish factual or human-quality approval.
-Earlier software tasks, source versions
-and assistance modes cannot be pooled into “6/6 passed”; the unseen final closed
-set and final delivery sign-offs remain outstanding.
-
-## Install and configure
-
-From the repository root, activate a Python 3.11+ environment. The target native
-Windows setup uses Conda `nlp`:
+Windows (Conda `nlp` environment):
 
 ```powershell
 conda activate nlp
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[web,p2,dev]"
+```
+
+### Step 2: Configure API Keys (`.env`)
+
+Copy the template and fill in your own credentials (`.env` is gitignored — **never commit real keys**):
+
+```zsh
+# macOS / Linux
+cp .env.example .env
+
+# Windows PowerShell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Edit local `.env` with the course-provided values:
+Key environment variables in `.env`:
 
-```ini
-DEEPSEEK_API_KEY=your-course-key
-DEEPSEEK_MODEL=your-course-model
-DEEPSEEK_BASE_URL=your-compatible-course-endpoint
-TAVILY_API_KEY=your-search-key
+| Variable | Description | Example / Default |
+| --- | --- | --- |
+| `MOUMOU_LLM_PROFILE` | Active LLM profile: `deepseek` (official DeepSeek) or `hkgai` (course gateway) | `deepseek` |
+| `DEEPSEEK_API_KEY_OFFICIAL` | Official DeepSeek API key (required when `profile=deepseek`, from platform.deepseek.com) | `sk-xxxx` |
+| `MOUMOU_DEEPSEEK_REASONING_EFFORT` | Reasoning effort tier: `none` (fastest) / `low` (recommended default) / `high` / `max` | `low` |
+| `DEEPSEEK_API_KEY` | Course HKGAI gateway key (required when `profile=hkgai`) | `your-course-key` |
+| `DEEPSEEK_MODEL` / `DEEPSEEK_BASE_URL` | Course OpenAI-compatible model name and endpoint | `t2_hkgai-v3_fp8_1m_e7` / `https://api1.hkgai.net/v1` |
+| `MOUMOU_SEARCH_PROVIDER` | Optional web search backend: `tavily` or `serpapi` | `tavily` |
+| `TAVILY_API_KEY` / `SERPAPI_API_KEY` | Corresponding web search API key (optional for offline tasks) | `tvly-xxxx` |
+
+### Step 3: Launch the Browser Desktop Workbench (GUI)
+
+Run from the repository root:
+
+```zsh
+# macOS / Linux (if venv isn't activated, use PYTHONPATH=src .venv/bin/python)
+python -m moumou.web --host 127.0.0.1 --port 8765
+
+# Windows
+python -m moumou.web --host 127.0.0.1 --port 8765
 ```
 
-The model configuration supports the course DeepSeek/HKGAI backbone. Live search
-currently uses Tavily; reading registered public originals is recorded separately
-from new searches. Keep `.env` and actual credentials out of Git; commit only
-the template. Follow [setup](docs/SETUP.en.md) for file-based human replies,
-environment details and optional smoke commands.
+Open **`http://127.0.0.1:8765`** in your browser. Useful flags:
+- `--port 8765`: Custom loopback port (strictly bound to `127.0.0.1`, protected by Host whitelist, `HttpOnly SameSite=Strict` cookie, Origin checks, and CSP).
+- `--approval-mode auto|workspace|manual`: Select tool-approval strictness (default `workspace`).
 
-## Run the instructor protocol
+> **Cost & Resource Note**: Keeping the local page open while idle incurs **zero LLM API cost** (model requests only run when you submit or follow up on a task). Completed runs automatically close SSE polling, leaving idle usage near `0%` CPU and `~40–80 MB` RAM.
 
-```powershell
+---
+
+## 2. Using the Browser Desktop Workbench
+
+The workbench at `http://127.0.0.1:8765` uses a calm three-pane desktop layout (both sidebars collapse independently; light warm-parchment / dark warm-espresso themes toggle in the top right):
+
+1. **Task Composer & Reasoning Effort Picker (Bottom Composer)**
+   - Enter your goal, constraints, and expected deliverables; press **`Ctrl / ⌘ + Enter`** or click **Send**.
+   - Click the compact **Reasoning Effort** pill to pop up the animated selector (`none` / `low` / `high` / `max`), persisted in `localStorage`.
+   - After a run completes, the composer switches to **Same-Session Follow-Up** mode so you can send Phase 2 / Phase 3 refinements inheriting the existing workspace and team memory, or toggle back to **Start New Session** with one click.
+2. **Live Thinking & Unified Borderless Work Trail (Center Thread)**
+   - Consecutive model reasoning turns, tool calls (file edits, Python runs, web searches, machine checks), and milestones merge into **one quiet borderless status line** showing live activity and elapsed time (e.g., `Planner · Running Python · verify.py   33s ›`).
+   - Click the line to smoothly expand the full chronological work trail — including full thinking prose and every tool call's arguments, timing, and output preview.
+   - When an agent needs clarification, risky-tool approval, or delivery review, an inline HITL card appears with `A/B/C` quick-select + free-text constraints, plus **Approve** or **Request Revision (`revise`, bounded incremental rework up to 2 rounds)**.
+3. **Interactive Subagent Monitor, Workspace & Safe Wide Preview (Right Inspector)**
+   - Smooth sliding-pill top tabs switch between **Subagents**, **Workspace**, and **Deliverables**.
+   - **Subagents**: Live role cards grouped by phase showing status dot, LLM/tool counts, elapsed time, and current action; click to spring open mini-events, raw prompt, **Focus This Agent** (filters the center thread to that agent), or jump straight to its workspace.
+   - **Workspace & Deliverables**: Flicker-free directory explorer and SHA-256 verified immutable deliveries; click any `.md`, source file, or `.html` slide deck to open a wide centered modal preview (XSS-safe Markdown rendering and sandboxed `/artifact-html` + `/workspace-html` iframe isolation for interactive HTML decks), plus direct download.
+4. **History & Importing Saved CLI Runs (Left Sidebar)**
+   - Automatically tracks all browser runs and lets you import any local `runs/test/...` directory to inspect formal CLI evaluations visually.
+
+---
+
+## 3. Documentation Map
+
+| Topic | English | 中文文档 |
+| --- | --- | --- |
+| Complete release history & changes | [Changelog](CHANGELOG.en.md) | [更新日志](CHANGELOG.md) |
+| Browser Desktop Workbench architecture | [UI & Browser Workbench](docs/modules/06-ui-and-browser.en.md) | [终端与浏览器界面层](docs/modules/06-ui-and-browser.md) |
+| Speedup benchmarks & engineering pitfalls | [Performance & Engineering Pitfalls](docs/modules/08-performance-and-tech-debt.en.md) | [性能诊断与架构踩坑记录](docs/modules/08-performance-and-tech-debt.md) |
+| Detailed setup & troubleshooting | [Setup](docs/SETUP.en.md) · [FAQ](docs/FAQ.en.md) | [环境配置](docs/SETUP.md) · [常见问题](docs/FAQ.md) |
+| System architecture & module guides | [Architecture](docs/ARCHITECTURE.en.md) | [系统架构](docs/ARCHITECTURE.md) · [模块化源码指南](docs/modules/README.md) |
+| Formal evaluation protocol & retest guide | [Evaluation](docs/EVAL.en.md) | [评测流程](docs/EVAL.md) · [复测指引](docs/RETEST-GUIDE.md) |
+| Project status, contracts & delivery list | [Status](docs/STATUS.en.md) · [Interfaces](docs/INTERFACES.en.md) · [Delivery](docs/DELIVERY.en.md) | [项目状态](docs/STATUS.md) · [接口说明](docs/INTERFACES.md) · [交付清单](docs/DELIVERY.md) |
+
+---
+
+## 4. Formal CLI Evaluation & Regression Suite
+
+```zsh
+# 1. Inspect bundled task identities without LLM calls
 python -m moumou --plan
+
+# 2. Run the formal continuing-team protocol (eval/tasks/ is the bundled bank; writes to runs/test/<id>/)
 python -m moumou
-```
 
-`--plan` inspects source identities without model calls. The second command starts
-real execution and waits for real human answers and quality decisions.
-`python -m moumou.eval.cli` is the same formal entry.
-
-The default is `--llm-transport buffered`. Explicit stream mode offers reasoning,
-output limits and `--llm-tool-choice required-when-tools`. The latter requests
-complete tool calls only when tools are offered, retaining plain tool-free calls
-and never downgrading after failure. `--require-declared-inputs` defaults to false.
-Independently selectable `--opening-context-tokens` controls the teacher opening
-quota, retaining 8000 when omitted without changing P1 defaults or EMA. See
-[evaluation](docs/EVAL.en.md) for `--llm-completion-cap`,
-`--llm-max-content-chars`, declarations, diagnostics and complete examples. These
-settings establish neither factual truth, permission nor instructor acceptance.
-
-Stream-only `--llm-transient-http-retries 0|1|2` explicitly selects HTTP retries,
-defaulting to zero. Nonzero values retry only pre-body 502/503/504 headers, using
-fixed 5s/15s waits within the original call deadline. Partial 200 responses and output
-checks are not bypassed; whole-call usage after retry may remain unknown. See
-[evaluation](docs/EVAL.en.md#bounded-transient-http-retries) for operation and accounting.
-
-The original [instructor bank](eval/tasks/README.md) has three groups, each with
-four supplied roles and two sequential tasks. Task 2 reuses its group's identities,
-private role workspaces, delivered files and memory. Groups have separate state.
-Each group initially shares six fresh Tavily requests across both tasks and all
-roles; cache hits are separate, and extra allowance requires an explicit human
-grant. The school's model allowance is separate from search metering.
-
-`eval/tasks/` is the only bundled bank and retains the instructor mid-test's ten
-original Markdown files. Compatible externally supplied Markdown datasets may still
-be selected explicitly with `--tasks`. Their actual task plans and results remain
-separate from instructor scores.
-
-Every execution uses a fresh local `runs/test/<id>/` directory, retaining dialogue,
-actual human exchanges, task
-results, trace, databases and outputs. The CLI does not overwrite or resume an
-existing output directory automatically.
-
-## Inspect results and run framework checks
-
-```powershell
-# Rebuild a report from existing evidence; no model call or task rerun.
+# 3. Rebuild an offline report from saved evidence
 python -m moumou.eval.report --run runs/test/EXISTING_SESSION
 
-# Framework regression, separate from real task evaluation.
+# 4. Run the full offline framework regression suite (1,851 passed)
 python -m pytest -q
 ```
 
-These are reproduction commands, not new test results. With Make available,
-`make unit-test` runs pytest; `make test` and `make eval` run the instructor protocol.
-Native Windows does not require Make. Offline review, analysis and replay export
-are documented in [setup](docs/SETUP.en.md) and [evaluation](docs/EVAL.en.md).
+Optional Rich terminal file-port session (P2):
 
-`tests/` contains code-function, interface and regression checks, including checks
-of the task loader and evaluation framework. It is separate from the instructor
-mid-test bank in `eval/tasks/`, the only bundled task bank.
-All framework tests passing does not prove that the six instructor goals passed.
-Keep meaningful regression sources with their code; generated test output stays local.
-
-## P2 file sessions and replay
-
-Install the optional UI dependency, then attach to the existing formal file port:
-
-```powershell
-python -m pip install -e ".[dev,p2]"
-# Terminal 1: keep the formal instructor entry and use a fresh output directory.
+```zsh
+# Terminal 1: launch formal session in file-based human mode
 python -m moumou --human files --out runs/test/P2_SESSION
-# Terminal 2: attach to that same saved run and answer its actual pending requests.
+# Terminal 2: attach Rich terminal UI to answer live pending requests
 python -m moumou.ui.cli --run runs/test/P2_SESSION
 ```
 
-P2 renders and stages actual human replies. P3 still owns approvals, consumption,
-question recovery, search grants and quality evidence. P1 tools and the formal task
-bank remain unchanged. `--demo` is a separate scripted demonstration, not instructor
-acceptance. See [P2 integration](docs/delivery/P2_DELIVERY.en.md). Native Windows Rich
-has been used in actual instructor sessions; the e59 backends/UIs exited normally,
-and the later 6a supplementary runs consumed real human replies. Two root HTTP 504
-failures remain preserved, as do earlier UI read failures and reattachments. Actual
-flows, content and a person-operated P2 sign-off still require final-candidate review.
+---
 
-## Integration boundaries
-
-| Area | Responsibilities | Evidence needed for acceptance |
-| --- | --- | --- |
-| P0 orchestration | Task states, routing, delegation, context, approval and memory evolution | Contract/regression results and actual integration behavior |
-| P1 execution | Tools, workspace boundaries, explicit artifact handoff, native process handling and search | Tool contracts, environment and live-operation evidence |
-| P2 interaction | Human/private/group channels, interactive presentation and replay consumer | Channel contracts and an actual consumer/interface check |
-| P3 data and evaluation | Trace/memory persistence, task sources, real HumanIO evaluation, metrics and reports | Framework results plus saved deliveries and quality decisions |
-
-Shared-contract changes require consumer coordination. Keep APIs and bilingual
-documentation consistent, and retain failures and unknowns in the report. Passing
-one contract suite establishes that suite's scope; it does not establish complete
-system acceptance. Formal Git staging/commit operations require approval under the
-formal runner policy, while lower-level Engine defaults are documented separately.
-
-## Repository layout
+## 5. Repository Layout
 
 ```text
 src/moumou/
-  contracts/      shared data models and port protocols
-  orchestrator/   states, scheduling, delegation, approval and acceptance
-  context/        context admission, compaction and conclusion board
-  memory/         experience storage, retrieval, reflection and evolution
-  trace/          JSONL journal and SQLite projection
-  tools/          file, Python, shell, Git and search tools
-  sandbox/        workspace and native execution boundaries
-  adapters/       reference model, HumanIO, channel and workspace implementations
-  eval/           formal sessions, saved evidence, reports, review and replay
-  demo/           deterministic framework demonstrations
+  contracts/      Shared data models, task state machine, and 6 port protocols
+  orchestrator/   Event-driven scheduler, delegation DAG, approval gate, acceptance & recovery
+  context/        Four-layer context assembly, three-layer budget compaction & conclusion board
+  memory/         SQLite role-scoped long-term memory, reflection, scoring decay & eviction
+  trace/          JSONL audit journal and SQLite projection / recovery
+  tools/          File, batch patch, Python, shell, Git, web search & quote verification tools
+  sandbox/        Private workspace isolation and native OS sandboxes (incl. macOS sandbox-exec)
+  adapters/       DeepSeek / HKGAI SSE streaming clients, HumanIO & channel adapters
+  web/            FastAPI + SSE Browser Desktop Workbench (server, read-only view, worker & native SPA)
+  ui/             Rich terminal file-session frontend and timeline replay
+  eval/           Formal multi-phase team sessions, delivery closure validation, metrics & reports
+  demo/           Deterministic framework demonstrations
 
-eval/tasks/       only bundled bank: original instructor mid-test Markdown
-tests/            meaningful framework and integration regressions
-docs/             architecture, interfaces, operation and delivery guides
-runs/             local runtime evidence; excluded from Git
+eval/tasks/       Bundled Mid Test original Markdown bank (3 scenarios × 2 continuing tasks)
+tests/            Offline contract, sandbox, orchestration, and Web UI regression suite
+docs/             Bilingual architecture, interface, evaluation, module & pitfalls documentation
+runs/             Local execution and evaluation artifacts (excluded from Git)
 ```
 
-Chinese and English runtime and P3 interface guides are maintained for this delivery.
-Older changelog entries retain their original milestone scope; use the current
-guides for the formal protocol. Detailed module briefs are under [docs/roles](docs/roles/),
-context details in
-[Context and memory](docs/CONTEXT-MEMORY.en.md), and troubleshooting in the
-[FAQ](docs/FAQ.en.md). The [Chinese delivery checklist](docs/DELIVERY.md) and
-[English delivery checklist](docs/DELIVERY.en.md) describe the final submission.
+<details>
+<summary>Historical development checkpoints (2026-11-18 to 2026-11-19, version-bound records)</summary>
+
+- `79a0dbaa…` (2026-11-19): 1,779 passed / 8 skipped / 0 Ruff; all three Task 1 roots hit pre-body HTTP 502 on the course gateway and closed `DEAD`.
+- `73e1c969…` / `16981d95…` (2026-11-19): 1,728 / 1,668 passed respectively; kept strictly separate from later mainline R6 results.
+- `be0d3f57…` / `556d78fc…` / `8bc0c2ca…` / `8f7f8d23…` (2026-11-18): 1,613 / 1,601 / 1,538 / 1,354 passed respectively, preserving earlier course-gateway HTTP 504 forensic records. See [Performance Report](docs/PERFORMANCE.en.md) for full versioned details.
+
+</details>
