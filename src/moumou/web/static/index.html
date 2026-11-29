@@ -13,7 +13,16 @@
     <aside class="rail" aria-label="会话列表">
       <div class="rail-header">
         <div class="brand">
-          <span class="brand-mark" aria-hidden="true">M</span>
+          <span class="brand-mark robot-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <line x1="12" y1="3" x2="12" y2="6.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="12" cy="2.6" r="1.4" fill="currentColor"/>
+              <rect x="4" y="6.5" width="16" height="13.5" rx="4.5" stroke="currentColor" stroke-width="2"/>
+              <circle class="robot-eye" cx="9.2" cy="13" r="1.7" fill="currentColor"/>
+              <circle class="robot-eye" cx="14.8" cy="13" r="1.7" fill="currentColor"/>
+              <path d="M9.8 16.4c.6.6 1.4.9 2.2.9s1.6-.3 2.2-.9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </span>
           <span class="brand-name">Moumou</span>
         </div>
         <button id="collapse-left" type="button" class="btn-icon" title="收起左侧栏" aria-label="收起左侧栏">
@@ -83,7 +92,16 @@
 
       <section id="thread" class="thread" aria-label="对话与实时执行流">
         <div id="welcome" class="welcome">
-          <div class="welcome-mark" aria-hidden="true">M</div>
+          <div class="welcome-mark robot-mark" aria-hidden="true">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none">
+              <line x1="12" y1="3" x2="12" y2="6.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+              <circle cx="12" cy="2.6" r="1.4" fill="currentColor"/>
+              <rect x="4" y="6.5" width="16" height="13.5" rx="4.5" stroke="currentColor" stroke-width="1.9"/>
+              <circle class="robot-eye" cx="9.2" cy="13" r="1.75" fill="currentColor"/>
+              <circle class="robot-eye" cx="14.8" cy="13" r="1.75" fill="currentColor"/>
+              <path d="M9.8 16.4c.6.6 1.4.9 2.2.9s1.6-.3 2.2-.9" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+            </svg>
+          </div>
           <h2>今天想让团队协作完成什么？</h2>
           <p class="welcome-sub">描述目标、约束与期望交付物，多代理团队会自动拆解分工、实时展示思考与调试进度，并在关键节点向你确认。</p>
           <div class="starter-grid" aria-label="示例任务">
@@ -131,13 +149,37 @@
           <div class="composer-footer">
             <span id="compose-hint" class="compose-hint">Ctrl / ⌘ + Enter 发送</span>
             <div class="composer-actions">
-              <label for="reasoning-effort" class="effort-label">思考强度</label>
-              <select id="reasoning-effort" class="select-compact" aria-label="思考强度">
+              <span class="effort-label">思考强度</span>
+              <select id="reasoning-effort" class="sr-only" aria-label="思考强度" tabindex="-1">
                 <option value="low" selected>轻度（推荐）</option>
                 <option value="none">关闭（极速）</option>
                 <option value="high">深度</option>
                 <option value="max">最强</option>
               </select>
+              <div id="effort-picker" class="effort-picker">
+                <button id="effort-trigger" type="button" class="effort-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="选择思考强度">
+                  <span id="effort-current">轻度（推荐）</span>
+                  <svg class="effort-caret" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 10 8 6 12 10"/></svg>
+                </button>
+                <div id="effort-menu" class="effort-menu" role="listbox" aria-label="思考强度选项">
+                  <button type="button" class="effort-option" role="option" data-value="none" aria-selected="false">
+                    <span class="effort-opt-main"><strong>关闭（极速）</strong><small>跳过隐藏推理，响应最快</small></span>
+                    <span class="effort-check" aria-hidden="true">✓</span>
+                  </button>
+                  <button type="button" class="effort-option selected" role="option" data-value="low" aria-selected="true">
+                    <span class="effort-opt-main"><strong>轻度（推荐）</strong><small>速度与质量最佳平衡</small></span>
+                    <span class="effort-check" aria-hidden="true">✓</span>
+                  </button>
+                  <button type="button" class="effort-option" role="option" data-value="high" aria-selected="false">
+                    <span class="effort-opt-main"><strong>深度</strong><small>复杂架构与多步推理</small></span>
+                    <span class="effort-check" aria-hidden="true">✓</span>
+                  </button>
+                  <button type="button" class="effort-option" role="option" data-value="max" aria-selected="false">
+                    <span class="effort-opt-main"><strong>最强</strong><small>极限深度思考，耗时最长</small></span>
+                    <span class="effort-check" aria-hidden="true">✓</span>
+                  </button>
+                </div>
+              </div>
               <button id="send-task" type="submit" class="btn-primary">发送任务</button>
             </div>
           </div>
@@ -151,10 +193,11 @@
         <h2>运行详情</h2>
         <span id="inspector-summary" class="inspector-summary"></span>
       </div>
-      <div class="tabs" role="tablist" aria-label="详情分类">
-        <button class="tab-btn active" role="tab" data-tab="agents" aria-selected="true">子代理</button>
-        <button class="tab-btn" role="tab" data-tab="workspace" aria-selected="false">工作区</button>
-        <button class="tab-btn" role="tab" data-tab="deliveries" aria-selected="false">交付物</button>
+      <div id="detail-tabs" class="tabs" role="tablist" aria-label="详情分类" style="--tab-index: 0">
+        <span class="tab-slider" aria-hidden="true"></span>
+        <button class="tab-btn active" role="tab" data-tab="agents" data-index="0" aria-selected="true">子代理</button>
+        <button class="tab-btn" role="tab" data-tab="workspace" data-index="1" aria-selected="false">工作区</button>
+        <button class="tab-btn" role="tab" data-tab="deliveries" data-index="2" aria-selected="false">交付物</button>
       </div>
       <div id="detail-body" class="detail-body"></div>
     </aside>

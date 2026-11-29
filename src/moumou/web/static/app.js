@@ -1071,7 +1071,7 @@ function renderDetail(force = false) {
       detail.replaceChildren(empty);
       return;
     }
-    const opened = new Set([...detail.querySelectorAll("details.subagent-card[open]")].map((el) => el.dataset.task));
+    const opened = new Set([...detail.querySelectorAll(".subagent-card.is-open")].map((el) => el.dataset.task));
     const phases = [...new Set(tasks.map((t) => t.phase || "task_1"))];
     const multiPhase = phases.length > 1;
     const frag = document.createDocumentFragment();
@@ -1083,21 +1083,27 @@ function renderDetail(force = false) {
       }
       for (const task of tasks.filter((t) => (t.phase || "task_1") === phase)) {
         const tone = statusTone(task.status);
+        const isOpen = opened.has(task.id) || task.status === "RUNNING";
         const card = node(
-          "details",
+          "div",
           undefined,
           "subagent-card"
             + (task.parent ? " child" : "")
             + (task.status === "RUNNING" ? " running" : "")
-            + (state.focusTask === task.id ? " focused" : ""),
+            + (state.focusTask === task.id ? " focused" : "")
+            + (isOpen ? " is-open" : ""),
         );
         card.dataset.task = task.id;
-        card.open = opened.has(task.id) || task.status === "RUNNING";
 
-        const summary = node("summary", undefined, "subagent-summary");
+        const summary = node("button", undefined, "subagent-summary");
+        summary.type = "button";
+        summary.setAttribute("aria-expanded", isOpen ? "true" : "false");
         const top = node("div", undefined, "subagent-top");
         const idWrap = node("div", undefined, "subagent-id");
+        const chev = chevronSvg();
+        chev.classList.add("subagent-chevron");
         idWrap.append(
+          chev,
           node("span", "", "status-dot " + tone),
           node("span", roleLabel(task.role, task.id), "subagent-role"),
           node("span", task.id, "subagent-task-id"),
@@ -1116,7 +1122,13 @@ function renderDetail(force = false) {
         const liveLine = node("div", subagentLiveLine(task), "subagent-live-line");
         liveLine.title = liveLine.textContent;
         summary.append(top, stats, liveLine);
+        summary.addEventListener("click", () => {
+          const nextOpen = card.classList.toggle("is-open");
+          summary.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+        });
 
+        const drawer = node("div", undefined, "subagent-drawer");
+        const drawerInner = node("div", undefined, "subagent-drawer-inner");
         const body = node("div", undefined, "subagent-body");
         const actionBar = node("div", undefined, "subagent-actions");
         const focusBtn = button(
@@ -1163,7 +1175,9 @@ function renderDetail(force = false) {
         );
         body.append(promptDetails);
 
-        card.append(summary, body);
+        drawerInner.append(body);
+        drawer.append(drawerInner);
+        card.append(summary, drawer);
         frag.append(card);
       }
     }
@@ -1344,6 +1358,9 @@ function closePreviewModal() {
 
 function switchTab(tabName) {
   state.tab = tabName;
+  const tabIndexMap = {agents: 0, workspace: 1, deliveries: 2};
+  const tabsEl = $("detail-tabs");
+  if (tabsEl) tabsEl.style.setProperty("--tab-index", String(tabIndexMap[tabName] ?? 0));
   document.querySelectorAll(".tab-btn").forEach((item) => {
     const active = item.dataset.tab === tabName;
     item.classList.toggle("active", active);
@@ -1456,13 +1473,58 @@ document.querySelectorAll(".tab-btn").forEach((tab) => {
 });
 
 const effortSelect = $("reasoning-effort");
-const savedEffort = localStorage.getItem("moumou-reasoning-effort");
-if (savedEffort && [...effortSelect.options].some((o) => o.value === savedEffort)) {
-  effortSelect.value = savedEffort;
+const effortPicker = $("effort-picker");
+const effortTrigger = $("effort-trigger");
+const effortCurrent = $("effort-current");
+const EFFORT_LABELS = {
+  none: "关闭（极速）",
+  low: "轻度（推荐）",
+  high: "深度",
+  max: "最强",
+};
+
+function setEffortValue(val) {
+  if (!EFFORT_LABELS[val]) return;
+  effortSelect.value = val;
+  effortCurrent.textContent = EFFORT_LABELS[val];
+  localStorage.setItem("moumou-reasoning-effort", val);
+  document.querySelectorAll(".effort-option").forEach((opt) => {
+    const selected = opt.dataset.value === val;
+    opt.classList.toggle("selected", selected);
+    opt.setAttribute("aria-selected", selected ? "true" : "false");
+  });
 }
-effortSelect.addEventListener("change", () => {
-  localStorage.setItem("moumou-reasoning-effort", effortSelect.value);
+
+function setEffortOpen(open) {
+  effortPicker.classList.toggle("open", open);
+  effortTrigger.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+const savedEffort = localStorage.getItem("moumou-reasoning-effort");
+setEffortValue(savedEffort && EFFORT_LABELS[savedEffort] ? savedEffort : effortSelect.value);
+
+effortTrigger.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setEffortOpen(!effortPicker.classList.contains("open"));
 });
+document.querySelectorAll(".effort-option").forEach((opt) => {
+  opt.addEventListener("click", () => {
+    setEffortValue(opt.dataset.value);
+    setEffortOpen(false);
+  });
+});
+document.addEventListener("click", (e) => {
+  if (effortPicker.classList.contains("open") && !effortPicker.contains(e.target)) {
+    setEffortOpen(false);
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && effortPicker.classList.contains("open")) {
+    setEffortOpen(false);
+    effortTrigger.focus();
+  }
+});
+effortSelect.addEventListener("change", () => setEffortValue(effortSelect.value));
 
 $("goal-input").addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
