@@ -5,14 +5,14 @@ import os
 from pathlib import Path
 
 from moumou.adapters.llm import DeepSeekClient
-from moumou.config import LLM_PROFILES, LLMSettings
+from moumou.config import LLM_PROFILES, LLMSettings, normalize_reasoning_effort
 from moumou.contracts import Budget, HumanRequest
 from moumou.eval.artifacts import atomic_json, utc_now
 from moumou.eval.human import FileHuman, RecordingLLM
 from moumou.eval.session_evidence import capture_artifact_snapshot, sanitize_evidence
 from moumou.orchestrator import Engine, Settings
 from moumou.orchestrator.timing import ExecutionClock
-from moumou.sandbox.workspace import workspace_sandbox_available
+from moumou.sandbox.workspace import runtime_environment_summary, workspace_sandbox_available
 from moumou.tools import ToolRegistry, default_tools
 from moumou.tools.filesystem import DeleteFileTool
 from moumou.tools.search import WebSearchTool
@@ -73,12 +73,21 @@ async def execute(root: Path, env_file: Path, approval_mode: str) -> None:
             raise RuntimeError("无法启用工作区沙箱。请从本机 Terminal 启动网页服务。")
         manifest["approval_mode"] = "workspace" if bounded else "manual"
         manifest["model"] = profile.model
+        requested_effort = manifest.get("reasoning_effort")
+        reasoning_effort = (
+            normalize_reasoning_effort(requested_effort)
+            if requested_effort is not None
+            else profile.reasoning_effort
+        )
+        manifest["reasoning_effort"] = reasoning_effort
         dialogue = scenario / "dialogue.jsonl"
         human = FileHuman(scenario / "human", secrets=secrets, transcript_path=dialogue)
         human.set_phase(PHASE)
         llm = RecordingLLM(DeepSeekClient(
             api_key=profile.api_key, model=profile.model,
             base_url=profile.base_url, timeout_s=profile.timeout_s,
+            reasoning_effort=reasoning_effort,
+            stream=(profile.profile == "deepseek"),
         ), dialogue, secrets=secrets)
         llm.set_phase(PHASE)
         try:
@@ -87,16 +96,24 @@ async def execute(root: Path, env_file: Path, approval_mode: str) -> None:
                 settings=Settings(
                     root=scenario, project_id=SCENARIO, conversation_id="web",
                     workspace_execution_root=root.parent if bounded else None,
-                    approval={"git_commit": not bounded, "fs_delete": False},
+                    approval={"git_commit": not bounded, "fs_delete": not bounded},
+                    execution_progress_enabled=True,
                     role_review_enabled=False, context_window=limits.context_window,
                     max_output_tokens=limits.max_output_tokens, opening_budget_tokens=96_000,
                     **policy,
                 ),
             ) as engine:
+                engine.background_reflection = True
                 engine.gate.record_tool_starts = True
                 engine.runner.scenario_clock = ExecutionClock("scenario", 1800)
                 human.waiting = engine.runner.wait_for_human
                 node = engine.submit(entry["goal"], budget=Budget(max_steps=80))
+                lead = engine.roles.get(SCENARIO, node.role)
+                if lead is not None and runtime_environment_summary() not in lead.description:
+                    engine.roles.revise(
+                        SCENARIO, lead.name,
+                        lead.description + "\n\n" + runtime_environment_summary(),
+                    )
                 atomic_json(root / "active.json", {
                     "scenario_id": SCENARIO, "phase": PHASE, "scenario_root": str(scenario),
                     "human_pending": str(scenario / "human" / "pending"),

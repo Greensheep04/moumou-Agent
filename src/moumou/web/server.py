@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from moumou.config import normalize_reasoning_effort
 from moumou.contracts import HumanResponse
 from moumou.eval.artifacts import atomic_json, utc_now
 from moumou.eval.session_evidence import sanitize_evidence
@@ -41,6 +42,7 @@ STATIC = Path(__file__).with_name("static")
 
 class NewTask(BaseModel):
     goal: str = Field(min_length=1)
+    reasoning_effort: str | None = None
 
 
 class OpenRun(BaseModel):
@@ -95,21 +97,26 @@ class RunStore:
             self.imported = catalog
         return run_id
 
-    def start(self, goal: str) -> str:
+    def start(self, goal: str, reasoning_effort: str | None = None) -> str:
         if not goal.strip():
             raise ValueError("请输入任务要求。")
         if len(goal.encode("utf-8")) > ONE_MIB:
             raise ValueError("任务输入超过 1 MiB。")
+        effort = normalize_reasoning_effort(reasoning_effort)
+        self._reap_processes()
         run_id = secrets.token_hex(16)
         root = self.locate(run_id)
         root.mkdir()
         started = utc_now()
-        atomic_json(root / "test.json", {
+        manifest = {
             "kind": "web_run", "schema_version": 1, "human_mode": "files",
             "status": "starting", "started_at": started, "title": goal.strip()[:90],
             "scenarios": [{"scenario_id": "scenario_1", "name": "网页任务",
                            "goal": goal, "status": "starting"}],
-        })
+        }
+        if effort is not None:
+            manifest["reasoning_effort"] = effort
+        atomic_json(root / "test.json", manifest)
         try:
             with (root / "worker.log").open("wb") as output:
                 self.processes[run_id] = subprocess.Popen(
@@ -126,12 +133,18 @@ class RunStore:
             raise
         return run_id
 
+    def _reap_processes(self) -> None:
+        done = [run_id for run_id, proc in self.processes.items() if proc.poll() is not None]
+        for run_id in done:
+            self.processes.pop(run_id, None)
+
     def state(self, run_id: str, view: RunView) -> tuple[str, bool]:
         saved = view.manifest.get("status", "unknown")
         worker = self.processes.get(run_id)
         if worker is None:
             return ("last_saved" if saved in ACTIVE else saved), False
         if worker.poll() is not None:
+            self.processes.pop(run_id, None)
             return ("interrupted" if saved in ACTIVE else saved), False
         if (view.root / ".stop").is_file():
             return "stopping", False
@@ -185,6 +198,7 @@ class RunStore:
             "status": status, "stoppable": stoppable,
             "saved_status": view.manifest.get("status"),
             "mode": view.manifest.get("human_mode"), "model": view.manifest.get("model"),
+            "reasoning_effort": view.manifest.get("reasoning_effort"),
             "approval_mode": view.manifest.get("approval_mode"),
             "scenario": view.scenario, "title": view.manifest.get("title") or view.root.name,
             "scenarios": [
@@ -242,6 +256,8 @@ async def updates(store: RunStore, run_id: str, scenario: str,
             heartbeat = 0
         else:
             heartbeat += 1
+        if snapshot["status"] not in (*ACTIVE, "waiting", "stopping", "last_saved"):
+            break
         await asyncio.sleep(0.65)
 
 
@@ -304,7 +320,7 @@ def create_app(
 
     @app.post("/api/runs", status_code=201)
     def start(task: NewTask):
-        return {"id": store.start(task.goal)}
+        return {"id": store.start(task.goal, reasoning_effort=task.reasoning_effort)}
 
     @app.post("/api/open")
     def attach(selection: OpenRun):
@@ -351,7 +367,10 @@ def create_app(
         raw = file_bytes(source, MAX_PREVIEW, store.secret_values)
         if b"\0" in raw:
             raise ValueError("此文件没有文本预览。")
-        return {"text": raw.decode("utf-8")}
+        try:
+            return {"text": raw.decode("utf-8")}
+        except UnicodeDecodeError as exc:
+            raise ValueError("此文件不是有效的 UTF-8 文本，无法预览。") from exc
 
     @app.get("/api/runs/{run_id}/artifact")
     def artifact(run_id: str, task: str, version: str, path: str, scenario: str | None = None):

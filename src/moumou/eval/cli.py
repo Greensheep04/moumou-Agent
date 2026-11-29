@@ -627,6 +627,7 @@ async def run_suite(args, scenarios):
             "timeout_s": settings.timeout_s,
             "max_retries": 2 if llm_transport == "buffered" else None,
             "transport": llm_transport,
+            "reasoning_effort": settings.reasoning_effort,
         },
         "environment": {"python": sys.version, "platform": platform.platform()},
         "task_budget": {
@@ -784,12 +785,18 @@ async def run_suite(args, scenarios):
                     **stream_http_retry_options,
                 )
             else:
+                client_extra: dict = {}
+                if settings.reasoning_effort is not None:
+                    client_extra["reasoning_effort"] = settings.reasoning_effort
+                if settings.base_url.startswith("https://api.deepseek.com"):
+                    client_extra["stream"] = True
                 delegate = DeepSeekClient(
                     api_key=settings.api_key,
                     base_url=settings.base_url,
                     model=settings.model,
                     timeout_s=settings.timeout_s,
                     max_retries=2,
+                    **client_extra,
                 )
             llm = RecordingLLM(delegate, transcript, secrets=secrets)
             quote_verifier = VerifySourceQuoteTool(source_evidence)

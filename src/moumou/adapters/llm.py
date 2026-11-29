@@ -26,6 +26,7 @@ class ToolCall(BaseModel):
 
 class LLMResponse(BaseModel):
     content: str = ""
+    reasoning_content: str = ""
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tokens_in: int = 0
     tokens_out: int = 0
@@ -83,8 +84,11 @@ class FakeLLM:
         return self._script.pop(0)
 
 
+_UNSET = object()
+
+
 class DeepSeekClient:
-    """Buffered client for either configured model endpoint."""
+    """OpenAI-compatible DeepSeek client supporting buffered and SSE streaming."""
 
     def __init__(
         self,
@@ -93,26 +97,46 @@ class DeepSeekClient:
         model: str | None = None,
         timeout_s: float | None = None,
         max_retries: int = 2,
+        reasoning_effort: str | None | object = _UNSET,
+        stream: bool = False,
+        idle_timeout_s: float = 30.0,
     ):
-        from moumou.config import LLMSettings
+        from moumou.config import LLMSettings, normalize_reasoning_effort
 
-        if api_key is None or base_url is None or model is None or timeout_s is None:
+        settings = None
+        if (api_key is None or base_url is None or model is None
+                or timeout_s is None or reasoning_effort is _UNSET):
             settings = (LLMSettings.from_env() if api_key is None
                         else LLMSettings.public_from_env())
             api_key = settings.api_key if api_key is None else api_key
             base_url = base_url or settings.base_url
             model = model or settings.model
             timeout_s = settings.timeout_s if timeout_s is None else timeout_s
+        if reasoning_effort is _UNSET:
+            reasoning_effort = settings.reasoning_effort if settings is not None else None
+        else:
+            reasoning_effort = normalize_reasoning_effort(reasoning_effort)
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_s = timeout_s
         self.max_retries = max_retries
+        self.reasoning_effort = reasoning_effort
+        self.stream = bool(stream)
+        self.idle_timeout_s = float(idle_timeout_s)
         self._client: httpx.AsyncClient | None = None
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(timeout=self.timeout_s)
+            read_timeout = min(self.idle_timeout_s, self.timeout_s) if self.stream else self.timeout_s
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(
+                    connect=min(10.0, self.timeout_s),
+                    read=read_timeout,
+                    write=min(30.0, self.timeout_s),
+                    pool=min(10.0, self.timeout_s),
+                )
+            )
         return self._client
 
     async def aclose(self) -> None:
@@ -140,6 +164,8 @@ class DeepSeekClient:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        if self.reasoning_effort is not None:
+            payload["reasoning_effort"] = self.reasoning_effort
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -147,6 +173,10 @@ class DeepSeekClient:
         }
 
         async with asyncio.timeout(self.timeout_s):
+            if self.stream:
+                payload["stream"] = True
+                payload["stream_options"] = {"include_usage": True}
+                return await self._request_stream(payload, headers, diag)
             return await self._request(payload, headers, diag)
 
     async def _request(self, payload, headers, diag) -> LLMResponse:
@@ -192,6 +222,107 @@ class DeepSeekClient:
 
         raise ValueError("max_retries must allow at least one HTTP attempt")
 
+    async def _request_stream(self, payload, headers, diag) -> LLMResponse:
+        for attempt in range(self.max_retries):
+            started = time.monotonic()
+            try:
+                async with self._http().stream(
+                    "POST", f"{self.base_url}/chat/completions", json=payload, headers=headers
+                ) as resp:
+                    if resp.status_code in (429, 502, 503, 504) and attempt < self.max_retries - 1:
+                        elapsed = round(time.monotonic() - started, 3)
+                        if diag is not None:
+                            diag.append({
+                                "attempt": attempt + 1, "status": resp.status_code,
+                                "elapsed_s": elapsed, "retrying": True,
+                            })
+                        await asyncio.sleep(2**attempt)
+                        continue
+                    if resp.status_code != 200:
+                        body = (await resp.aread()).decode("utf-8", errors="replace")
+                        elapsed = round(time.monotonic() - started, 3)
+                        if diag is not None:
+                            diag.append({
+                                "attempt": attempt + 1, "status": resp.status_code,
+                                "elapsed_s": elapsed, "retrying": False,
+                            })
+                        raise RuntimeError(f"DeepSeek HTTP {resp.status_code}: {body[:500]}")
+
+                    content_parts: list[str] = []
+                    reasoning_parts: list[str] = []
+                    tool_acc: dict[int, dict[str, str]] = {}
+                    usage: dict = {}
+                    model_name = self.model
+                    async for line in resp.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        chunk = json.loads(raw)
+                        if chunk.get("model"):
+                            model_name = chunk["model"]
+                        if isinstance(chunk.get("usage"), dict):
+                            usage = chunk["usage"]
+                        choices = chunk.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        if delta.get("content"):
+                            content_parts.append(delta["content"])
+                        if delta.get("reasoning_content"):
+                            reasoning_parts.append(delta["reasoning_content"])
+                        for tc in delta.get("tool_calls") or []:
+                            idx = int(tc.get("index", 0))
+                            slot = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                            if tc.get("id"):
+                                slot["id"] = tc["id"]
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                slot["name"] += fn["name"]
+                            if fn.get("arguments"):
+                                slot["arguments"] += fn["arguments"]
+
+                    if diag is not None:
+                        diag.append({
+                            "attempt": attempt + 1, "status": 200,
+                            "elapsed_s": round(time.monotonic() - started, 3),
+                            "retrying": False, "stream": True,
+                        })
+                    assembled_tools = [
+                        {
+                            "id": slot["id"],
+                            "function": {"name": slot["name"], "arguments": slot["arguments"]},
+                        }
+                        for _, slot in sorted(tool_acc.items())
+                    ]
+                    return self._parse({
+                        "model": model_name,
+                        "choices": [{
+                            "message": {
+                                "content": "".join(content_parts),
+                                "reasoning_content": "".join(reasoning_parts),
+                                "tool_calls": assembled_tools,
+                            }
+                        }],
+                        "usage": usage,
+                    })
+            except (httpx.TransportError, asyncio.CancelledError) as exc:
+                retrying = isinstance(exc, httpx.TransportError) and attempt + 1 < self.max_retries
+                if diag is not None:
+                    diag.append({
+                        "attempt": attempt + 1, "status": "transport_error",
+                        "error": type(exc).__name__,
+                        "elapsed_s": round(time.monotonic() - started, 3),
+                        "retrying": retrying, "stream": True,
+                    })
+                if not retrying:
+                    raise
+                await asyncio.sleep(2**attempt)
+                continue
+
+        raise ValueError("max_retries must allow at least one HTTP attempt")
+
     def _parse(self, data: dict) -> LLMResponse:
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
@@ -218,6 +349,7 @@ class DeepSeekClient:
         }
         return LLMResponse(
             content=msg.get("content") or "",
+            reasoning_content=msg.get("reasoning_content") or "",
             tool_calls=calls,
             tokens_in=int(usage.get("prompt_tokens") or 0),
             tokens_out=int(usage.get("completion_tokens") or 0),

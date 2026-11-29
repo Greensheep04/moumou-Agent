@@ -114,6 +114,9 @@ textarea { resize: vertical; }
 .detail a { display: block; padding: 3px 0; color: var(--accent); overflow-wrap: anywhere; }
 .detail-body select { margin-bottom: 6px; }
 .error { color: #8a342d; border-bottom: 1px solid #eedcd6; background: #fff5f1; padding: 9px 24px; }
+.composer-actions { display: flex; align-items: center; gap: 8px; }
+.effort-label { font-size: 12px; color: var(--muted); white-space: nowrap; }
+#reasoning-effort { width: auto; font-size: 13px; border-radius: 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 1060px) {
   .layout { grid-template-columns: 178px minmax(340px, 1fr) 251px; }

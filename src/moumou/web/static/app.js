@@ -1,6 +1,10 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const TERMINAL_STREAM_STOP = new Set([
+  "completed", "human_accepted", "quality_rejected", "agent_incomplete",
+  "interrupted", "error", "failed", "dead",
+]);
 const state = {
   id: null, scenario: "", stream: null, snapshot: null, events: new Map(),
   tab: "agents", workspace: null, path: "", drafts: new Map(), staged: new Set(),
@@ -109,6 +113,10 @@ async function selectRun(id, scenario = "") {
       $("connection").textContent = "";
       addEvents(payload.events, payload.snapshot);
       render(payload.snapshot);
+      if (TERMINAL_STREAM_STOP.has(payload.snapshot.status)) {
+        stream.close();
+        state.stream = null;
+      }
     });
     stream.onerror = () => {
       if (state.stream === stream) $("connection").textContent = "正在重新连接";
@@ -496,8 +504,19 @@ document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click",
   });
   renderDetail(true);
 }));
+const effortSelect = $("reasoning-effort");
+const savedEffort = localStorage.getItem("moumou-reasoning-effort");
+if (savedEffort && [...effortSelect.options].some((o) => o.value === savedEffort)) {
+  effortSelect.value = savedEffort;
+}
+effortSelect.addEventListener("change", () => {
+  localStorage.setItem("moumou-reasoning-effort", effortSelect.value);
+});
 for (const [formId, url, getData, clearId] of [
-  ["compose", "/api/runs", () => ({goal: $("goal-input").value}), "goal-input"],
+  ["compose", "/api/runs", () => ({
+    goal: $("goal-input").value,
+    reasoning_effort: effortSelect.value,
+  }), "goal-input"],
   ["open-run", "/api/open", () => ({path: $("run-path").value}), "run-path"],
 ]) {
   $(formId).addEventListener("submit", async (e) => {

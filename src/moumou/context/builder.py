@@ -274,8 +274,15 @@ class AgentContext:
     def messages(self) -> list[dict]:
         return self._messages
 
-    def add_assistant(self, content: str, tool_calls: list[dict] | None = None) -> None:
+    def add_assistant(
+        self,
+        content: str,
+        tool_calls: list[dict] | None = None,
+        reasoning_content: str = "",
+    ) -> None:
         msg: dict = {"role": "assistant", "content": content or ""}
+        if reasoning_content:
+            msg["reasoning_content"] = reasoning_content
         if tool_calls:
             msg["tool_calls"] = [
                 {
@@ -289,6 +296,12 @@ class AgentContext:
                 for call in tool_calls
             ]
         self._messages.append(msg)
+
+    def clear_reasoning(self) -> None:
+        """Drop prior reasoning_content when starting a new user turn."""
+        for message in self._messages:
+            if message.get("role") == "assistant" and "reasoning_content" in message:
+                del message["reasoning_content"]
 
     def add_tool_result(
         self,
@@ -321,6 +334,8 @@ class AgentContext:
         )
 
     def inject_steering(self, texts: list[str]) -> None:
+        if texts:
+            self.clear_reasoning()
         for text in texts:
             self._messages.append({"role": "user", "content": f"[Human steering] {text}"})
 

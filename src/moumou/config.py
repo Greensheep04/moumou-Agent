@@ -15,6 +15,20 @@ DEFAULT_BASE_URL = "https://api.deepseek.com"
 #: DeepSeek serves V4.1-Flash-1017 under this stable id. The dated aliases also
 #: work, but they get retired -- always prefer the stable one.
 DEFAULT_MODEL = "deepseek-flash"
+VALID_REASONING_EFFORTS = ("none", "low", "high", "max")
+
+
+def normalize_reasoning_effort(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip().lower()
+    if not cleaned or cleaned == "auto":
+        return None
+    if cleaned not in VALID_REASONING_EFFORTS:
+        raise ValueError(
+            f"unknown reasoning_effort {value!r}; choose one of {list(VALID_REASONING_EFFORTS)} or 'auto'"
+        )
+    return cleaned
 
 
 class LLMProfile(BaseModel):
@@ -32,6 +46,7 @@ class LLMProfile(BaseModel):
     model: str
     api_key_env: tuple[str, ...]
     timeout_s: float = 180.0
+    reasoning_effort: str | None = None
     #: Context window and max output the endpoint actually serves. The policy's
     #: prompt ceiling is derived from these, so switching profiles cannot leave a
     #: ceiling larger than the endpoint can accept.
@@ -48,6 +63,7 @@ LLM_PROFILES: dict[str, LLMProfile] = {
         model="t2_hkgai-v3_fp8_1m_e7",
         api_key_env=("DEEPSEEK_API_KEY",),
         timeout_s=180.0,
+        reasoning_effort=None,
     ),
     "deepseek": LLMProfile(
         name="deepseek",
@@ -58,7 +74,8 @@ LLM_PROFILES: dict[str, LLMProfile] = {
         # holds the gateway key, and silently sending it to the official API
         # would look like an auth failure in the wrong place.
         api_key_env=("DEEPSEEK_API_KEY_OFFICIAL", "MOUMOU_DEEPSEEK_API_KEY"),
-        timeout_s=300.0,
+        timeout_s=90.0,
+        reasoning_effort="low",
         context_window=1_000_000,
         max_output_tokens=384_000,
     ),
@@ -103,6 +120,7 @@ class LLMSettings(BaseModel):
     model: str = DEFAULT_MODEL
     base_url: str = DEFAULT_BASE_URL
     timeout_s: float = 180.0
+    reasoning_effort: str | None = None
     #: Which profile these values came from, and which env var supplied the key.
     profile: str = DEFAULT_PROFILE
     api_key_env: str = ""
@@ -125,7 +143,8 @@ class LLMSettings(BaseModel):
         allowed = {"MOUMOU_LLM_PROFILE", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL",
                    "DEEPSEEK_TIMEOUT_S"} | {
             f"MOUMOU_{name.upper()}_{setting}"
-            for name in LLM_PROFILES for setting in ("BASE_URL", "MODEL", "TIMEOUT_S")
+            for name in LLM_PROFILES
+            for setting in ("BASE_URL", "MODEL", "TIMEOUT_S", "REASONING_EFFORT")
         }
         values = {}
         if dotenv is not None:
@@ -149,10 +168,14 @@ class LLMSettings(BaseModel):
             _env("DEEPSEEK_MODEL") if spec.name == "hkgai" else "") or spec.model
         timeout = _env(f"MOUMOU_{upper}_TIMEOUT_S") or (
             _env("DEEPSEEK_TIMEOUT_S") if spec.name == "hkgai" else "")
+        effort_raw = _env(f"MOUMOU_{upper}_REASONING_EFFORT")
+        effort = (normalize_reasoning_effort(effort_raw)
+                  if effort_raw else spec.reasoning_effort)
         return cls(
             model=model,
             base_url=base_url,
             timeout_s=float(timeout or spec.timeout_s),
+            reasoning_effort=effort,
             profile=spec.name,
         )
 
