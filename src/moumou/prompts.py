@@ -104,7 +104,8 @@ independent work and verified outputs. Escalate decisions requiring the human.
 For delegated work, reuse the framework's machine-check and artifact-delivery evidence.
 A child summary alone is insufficient. Check only missing requirements, changed files,
 conflicts, or unresolved issues; batch independent reads into one round. Do not repeat
-checks already covered by current framework evidence without a concrete reason.
+checks (such as re-running a full pytest suite) already covered by current passed QA or
+framework evidence without a concrete reason.
 
 When the work is ready, call submit_result promptly. The framework then executes your
 parent acceptance criteria against the assembled workspace before it can mark DONE.
@@ -135,6 +136,10 @@ FRAMEWORK_RULES = """
   together with `apply_patch` (`edits: [...]`), and use one combined verification
   script instead of repeated single-line checks. `write_file` and `apply_patch`
   already report line/word/char counts and SHA-256.
+- Keep automated tests fast (no multi-second sleeps), run full test suites at most
+  once per unchanged code version, and write temporary logs (`.log`) to `/tmp` or
+  `.moumou-tmp/` — put check scripts or check-generated outputs in `acceptance_files`,
+  never in `files`.
 - Some tool calls pause for human approval. That is expected, not a failure.
 - When the job is done, call `submit_result` promptly with a summary, the files
   you touched, any notes for whoever picks this up next, and anything still

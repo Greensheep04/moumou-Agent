@@ -559,13 +559,16 @@ class TeamContextBuilder(ContextBuilder):
         system += getattr(self, "search_budget_notice", "")
         if self.minimum_specialists:
             system += (
-                "Declare actual deliverables in submit_result.files and check-only scripts or "
-                "fixtures in acceptance_files. submit_result runs full delivery preflight "
+                "Declare actual static deliverables in submit_result.files and check-only "
+                "scripts, fixtures, or check-generated *_results.json in acceptance_files. "
+                "Write temporary server/test logs (.log) to /tmp or .moumou-tmp/ so acceptance "
+                "checks never mutate declared files. submit_result runs full delivery preflight "
                 "automatically; use check_delivery only when you want an early dry-run or to "
                 "freeze candidate hashes explicitly. Group evidence checks and edits in batches, "
                 "combine closeout file/count/citation checks into one Python verification script "
-                "instead of repeated single-line shell/run_python turns, and submit promptly once "
-                "requirements and checks pass.\n"
+                "instead of repeated single-line shell/run_python turns, keep automated tests "
+                "fast (no multi-second sleeps; run full pytest at most once per unchanged code "
+                "version), and submit promptly once requirements and checks pass.\n"
             )
         if role.name == self.scenario.leader:
             system += (
@@ -594,18 +597,19 @@ class TeamContextBuilder(ContextBuilder):
                 )
             if self.required_delivery_roles:
                 system += (
-                    "Require dev to publish a complete runnable candidate and qa to run "
-                    "independent checks on that version and deliver its evidence. Assign QA test "
-                    "preparation and release launch notes as independent work in the initial plan "
-                    "when their inputs are known. After dev publishes, installation checks and "
-                    "functional QA can run in parallel. Release preparation and installation "
-                    "checks publish Markdown or text evidence. For final release, declare the "
-                    "selected development and QA tasks in deps and use their matched version. "
-                    "Confirm room names, "
-                    "operating hours and weekend "
-                    "rules when unknown. In a dashboard assignment, require QA to recompute "
-                    "usage from valid bookings in a future date range using the agreed rules. "
-                    "Release may prepare independently and must use verified product bytes.\n"
+                    "Require dev to publish a complete runnable candidate, qa to run independent "
+                    "functional checks on that version and publish its QA report, and release to "
+                    "publish Markdown/text launch docs and install/smoke evidence. Prefer a lean "
+                    "parallel DAG once requirements are confirmed: run dev first, then launch qa "
+                    "and release in parallel with deps=[dev] (not release waiting on qa) whenever "
+                    "release publishes only Markdown/text docs and launch verification; lead "
+                    "integrates dev product files, qa evidence, and release docs at final "
+                    "closeout. Only depend release on both dev and qa if release itself "
+                    "re-declares product code bytes. Avoid splitting extra prep subtasks unless "
+                    "truly blocked on a long wait. Confirm room names, operating hours and "
+                    "weekend rules when unknown. In a dashboard assignment, require QA to "
+                    "recompute usage from valid bookings in a future date range using the agreed "
+                    "rules.\n"
                 )
                 if node.id == "t1":
                     system += (
@@ -644,23 +648,35 @@ class TeamContextBuilder(ContextBuilder):
                 "Declare only the final deliverable paths.\n"
                 f"Saved drafts: {self._json(saved_drafts)}\n"
             )
+        if self.required_delivery_roles and role.name == "dev":
+            system += (
+                "Write clean, modular files in complete passes, keep unit tests fast (temp or "
+                "in-memory SQLite, no multi-second sleeps), run pytest once after implementation "
+                "is complete (and once after any fix), put temporary server logs in /tmp or "
+                ".moumou-tmp/, and submit promptly once checks pass.\n"
+            )
         if self.required_delivery_roles and role.name == "release":
             system += (
-                "Plan the document sections and claims together. Start with Release verification "
-                "evidence and the listed QA reports for the same candidate. Group uncovered claims "
-                "by source file or interface and verify them in batches. Write one complete draft "
-                "of each deliverable, check launch commands, parameters, links, and version "
-                "references together, then apply any needed revisions in one batch. Record "
-                "unverified claims as pending. Treat other QA records as historical evidence "
-                "until the selected files and version match. Run the assigned release checks. "
-                "Independent "
-                "preparation can proceed while final version evidence is pending.\n"
+                "Plan the document sections and claims together. If Release verification "
+                "evidence or QA reports are attached, start with them; otherwise verify "
+                "install/launch behavior directly against the delivered candidate and publish "
+                "only Markdown/text docs and launch evidence (do not re-declare dev code files "
+                "in files). Write one complete draft of each deliverable, check launch commands, "
+                "parameters, links, and version references together in one verification pass, "
+                "then apply any needed revisions in one batch. Reuse passed dev/QA test verdicts "
+                "instead of re-running the full pytest suite; run only a fast install/launch "
+                "smoke check. Record unverified claims as pending.\n"
             )
         if self.required_delivery_roles and role.name == "qa":
             system += (
-                "For release, group verified behavior, important interface parameters, and "
-                "test limitations in the declared QA report. Identify the tested candidate and "
-                "point to that evidence in your result summary.\n"
+                "Write fast independent tests (temp/in-memory DB, no multi-second sleeps; "
+                "complete the suite in a few seconds) and run the full test suite at most once "
+                "per code version. Write temporary server/test logs (.log) to /tmp or "
+                ".moumou-tmp/ rather than workspace root, declare only static final Markdown/text "
+                "reports in submit_result.files, and put test scripts or check-generated "
+                "*_results.json in acceptance_files so acceptance checks never mutate declared "
+                "files. Group verified behavior, important interface parameters, and test "
+                "limitations in the declared QA report, and identify the tested candidate.\n"
             )
         if node.blocker and node.blocker.get("resolution"):
             system += "\n## Saved work and resolution\n" + self._json(node.blocker) + "\n"

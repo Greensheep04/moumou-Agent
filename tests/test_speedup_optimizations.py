@@ -1355,3 +1355,47 @@ def test_delivery_quality_resolves_subdir_webroot_assets(tmp_path):
     (tmp_path / "web" / "index.html").write_text('<script src="/missing.js"></script>\n', encoding="utf-8")
     with pytest.raises(DeliveryQualityError, match="missing_reference"):
         validate_delivery(root, tmp_path, TaskResult(summary="broken", files=["web/index.html"]))
+
+
+def test_parallel_qa_release_and_fast_test_prompt_guidance():
+    from types import SimpleNamespace
+    from moumou.contracts import TaskNode
+    from moumou.eval.team import TeamContextBuilder
+    from moumou.prompts import FRAMEWORK_RULES, PLANNER_PROMPT
+
+    roles = [
+        SimpleNamespace(name="lead", title="Technical Lead", description="Lead role."),
+        SimpleNamespace(name="dev", title="Software Developer", description="Dev role."),
+        SimpleNamespace(name="qa", title="Test Engineer", description="QA role."),
+        SimpleNamespace(name="release", title="Release Manager", description="Release role."),
+    ]
+    scenario = SimpleNamespace(leader="lead", roles=roles)
+    ctx = TeamContextBuilder.__new__(TeamContextBuilder)
+    ctx.scenario = scenario
+    ctx.shared_requirement_roles = ("dev", "qa", "release")
+    ctx.minimum_specialists = 2
+    ctx.required_delivery_roles = ("dev", "qa")
+    ctx.prior_context = {}
+    ctx.source_tools_available = False
+    ctx.source_quote_available = False
+    ctx.artifact_quote_available = False
+    ctx.source_audit_available = False
+
+    def render_sys(role_name: str) -> str:
+        role = next(r for r in roles if r.name == role_name)
+        node = TaskNode(id="t1", project_id="p", conversation_id="c", goal="g", role=role_name)
+        sys_prompt, _ = ctx._render(node, role, [], [], [], 1000, 1000, 1000, history_text="")
+        return sys_prompt
+
+    lead_sys = render_sys("lead")
+    qa_sys = render_sys("qa")
+    release_sys = render_sys("release")
+    dev_sys = render_sys("dev")
+
+    assert "launch qa and release in parallel with deps=[dev]" in lead_sys
+    assert "do not re-declare dev code files in files" in release_sys
+    assert "complete draft" in release_sys
+    assert ".moumou-tmp/" in qa_sys and "acceptance_files" in qa_sys
+    assert "no multi-second sleeps" in qa_sys and "no multi-second sleeps" in dev_sys
+    assert "re-running a full pytest suite" in PLANNER_PROMPT
+    assert ".moumou-tmp/" in FRAMEWORK_RULES and "no multi-second sleeps" in FRAMEWORK_RULES
