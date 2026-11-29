@@ -180,25 +180,29 @@ class DeepSeekClient:
             "Content-Type": "application/json",
         }
 
-        async with asyncio.timeout(self.timeout_s):
-            if self.stream:
-                payload["stream"] = True
-                payload["stream_options"] = {"include_usage": True}
-                return await self._request_stream(payload, headers, diag)
-            return await self._request(payload, headers, diag)
+        if self.stream:
+            payload["stream"] = True
+            payload["stream_options"] = {"include_usage": True}
+            return await self._request_stream(payload, headers, diag)
+        return await self._request(payload, headers, diag)
 
     async def _request(self, payload, headers, diag) -> LLMResponse:
         for attempt in range(self.max_retries):
             started = time.monotonic()
             try:
-                resp = await self._http().post(
-                    f"{self.base_url}/chat/completions", json=payload, headers=headers
+                async with asyncio.timeout(self.timeout_s):
+                    resp = await self._http().post(
+                        f"{self.base_url}/chat/completions", json=payload, headers=headers
+                    )
+            except (httpx.TransportError, TimeoutError, asyncio.CancelledError) as exc:
+                retrying = (
+                    not isinstance(exc, asyncio.CancelledError)
+                    and attempt + 1 < self.max_retries
                 )
-            except (httpx.TransportError, asyncio.CancelledError) as exc:
-                retrying = isinstance(exc, httpx.TransportError) and attempt + 1 < self.max_retries
                 if diag is not None:
                     diag.append({
-                        "attempt": attempt + 1, "status": "transport_error",
+                        "attempt": attempt + 1,
+                        "status": "timeout" if isinstance(exc, TimeoutError) else "transport_error",
                         "error": type(exc).__name__,
                         "elapsed_s": round(time.monotonic() - started, 3),
                         "retrying": retrying,
@@ -235,92 +239,97 @@ class DeepSeekClient:
         for attempt in range(self.max_retries):
             started = time.monotonic()
             try:
-                async with self._http().stream(
-                    "POST", f"{self.base_url}/chat/completions", json=payload, headers=headers
-                ) as resp:
-                    if resp.status_code in (429, 502, 503, 504) and attempt < self.max_retries - 1:
-                        elapsed = round(time.monotonic() - started, 3)
+                async with asyncio.timeout(self.timeout_s):
+                    async with self._http().stream(
+                        "POST", f"{self.base_url}/chat/completions", json=payload, headers=headers
+                    ) as resp:
+                        if resp.status_code in (429, 502, 503, 504) and attempt < self.max_retries - 1:
+                            elapsed = round(time.monotonic() - started, 3)
+                            if diag is not None:
+                                diag.append({
+                                    "attempt": attempt + 1, "status": resp.status_code,
+                                    "elapsed_s": elapsed, "retrying": True,
+                                })
+                            await asyncio.sleep(min(2.0, 0.5 * (2**attempt)))
+                            continue
+                        if resp.status_code != 200:
+                            body = (await resp.aread()).decode("utf-8", errors="replace")
+                            elapsed = round(time.monotonic() - started, 3)
+                            if diag is not None:
+                                diag.append({
+                                    "attempt": attempt + 1, "status": resp.status_code,
+                                    "elapsed_s": elapsed, "retrying": False,
+                                })
+                            raise RuntimeError(f"DeepSeek HTTP {resp.status_code}: {body[:500]}")
+
+                        content_parts: list[str] = []
+                        reasoning_parts: list[str] = []
+                        tool_acc: dict[int, dict[str, str]] = {}
+                        usage: dict = {}
+                        model_name = self.model
+                        async for line in resp.aiter_lines():
+                            if not line or not line.startswith("data:"):
+                                continue
+                            raw = line[5:].strip()
+                            if raw == "[DONE]":
+                                break
+                            chunk = json.loads(raw)
+                            if chunk.get("model"):
+                                model_name = chunk["model"]
+                            if isinstance(chunk.get("usage"), dict):
+                                usage = chunk["usage"]
+                            choices = chunk.get("choices") or []
+                            if not choices:
+                                continue
+                            delta = choices[0].get("delta") or {}
+                            if delta.get("content"):
+                                content_parts.append(delta["content"])
+                            if delta.get("reasoning_content"):
+                                reasoning_parts.append(delta["reasoning_content"])
+                            for tc in delta.get("tool_calls") or []:
+                                idx = int(tc.get("index", 0))
+                                slot = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                                if tc.get("id"):
+                                    slot["id"] = tc["id"]
+                                fn = tc.get("function") or {}
+                                if fn.get("name"):
+                                    slot["name"] += fn["name"]
+                                if fn.get("arguments"):
+                                    slot["arguments"] += fn["arguments"]
+
                         if diag is not None:
                             diag.append({
-                                "attempt": attempt + 1, "status": resp.status_code,
-                                "elapsed_s": elapsed, "retrying": True,
+                                "attempt": attempt + 1, "status": 200,
+                                "elapsed_s": round(time.monotonic() - started, 3),
+                                "retrying": False, "stream": True,
                             })
-                        await asyncio.sleep(min(2.0, 0.5 * (2**attempt)))
-                        continue
-                    if resp.status_code != 200:
-                        body = (await resp.aread()).decode("utf-8", errors="replace")
-                        elapsed = round(time.monotonic() - started, 3)
-                        if diag is not None:
-                            diag.append({
-                                "attempt": attempt + 1, "status": resp.status_code,
-                                "elapsed_s": elapsed, "retrying": False,
-                            })
-                        raise RuntimeError(f"DeepSeek HTTP {resp.status_code}: {body[:500]}")
-
-                    content_parts: list[str] = []
-                    reasoning_parts: list[str] = []
-                    tool_acc: dict[int, dict[str, str]] = {}
-                    usage: dict = {}
-                    model_name = self.model
-                    async for line in resp.aiter_lines():
-                        if not line or not line.startswith("data:"):
-                            continue
-                        raw = line[5:].strip()
-                        if raw == "[DONE]":
-                            break
-                        chunk = json.loads(raw)
-                        if chunk.get("model"):
-                            model_name = chunk["model"]
-                        if isinstance(chunk.get("usage"), dict):
-                            usage = chunk["usage"]
-                        choices = chunk.get("choices") or []
-                        if not choices:
-                            continue
-                        delta = choices[0].get("delta") or {}
-                        if delta.get("content"):
-                            content_parts.append(delta["content"])
-                        if delta.get("reasoning_content"):
-                            reasoning_parts.append(delta["reasoning_content"])
-                        for tc in delta.get("tool_calls") or []:
-                            idx = int(tc.get("index", 0))
-                            slot = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                            if tc.get("id"):
-                                slot["id"] = tc["id"]
-                            fn = tc.get("function") or {}
-                            if fn.get("name"):
-                                slot["name"] += fn["name"]
-                            if fn.get("arguments"):
-                                slot["arguments"] += fn["arguments"]
-
-                    if diag is not None:
-                        diag.append({
-                            "attempt": attempt + 1, "status": 200,
-                            "elapsed_s": round(time.monotonic() - started, 3),
-                            "retrying": False, "stream": True,
-                        })
-                    assembled_tools = [
-                        {
-                            "id": slot["id"],
-                            "function": {"name": slot["name"], "arguments": slot["arguments"]},
-                        }
-                        for _, slot in sorted(tool_acc.items())
-                    ]
-                    return self._parse({
-                        "model": model_name,
-                        "choices": [{
-                            "message": {
-                                "content": "".join(content_parts),
-                                "reasoning_content": "".join(reasoning_parts),
-                                "tool_calls": assembled_tools,
+                        assembled_tools = [
+                            {
+                                "id": slot["id"],
+                                "function": {"name": slot["name"], "arguments": slot["arguments"]},
                             }
-                        }],
-                        "usage": usage,
-                    })
-            except (httpx.TransportError, asyncio.CancelledError) as exc:
-                retrying = isinstance(exc, httpx.TransportError) and attempt + 1 < self.max_retries
+                            for _, slot in sorted(tool_acc.items())
+                        ]
+                        return self._parse({
+                            "model": model_name,
+                            "choices": [{
+                                "message": {
+                                    "content": "".join(content_parts),
+                                    "reasoning_content": "".join(reasoning_parts),
+                                    "tool_calls": assembled_tools,
+                                }
+                            }],
+                            "usage": usage,
+                        })
+            except (httpx.TransportError, TimeoutError, asyncio.CancelledError) as exc:
+                retrying = (
+                    not isinstance(exc, asyncio.CancelledError)
+                    and attempt + 1 < self.max_retries
+                )
                 if diag is not None:
                     diag.append({
-                        "attempt": attempt + 1, "status": "transport_error",
+                        "attempt": attempt + 1,
+                        "status": "timeout" if isinstance(exc, TimeoutError) else "transport_error",
                         "error": type(exc).__name__,
                         "elapsed_s": round(time.monotonic() - started, 3),
                         "retrying": retrying, "stream": True,

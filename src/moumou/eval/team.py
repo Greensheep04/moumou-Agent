@@ -573,7 +573,12 @@ class TeamContextBuilder(ContextBuilder):
             if self.minimum_specialists:
                 system += (
                     "For each team task, confirm any design-changing ambiguity with the human, "
-                    "then use submit_plan early. Assign at least two existing specialist roles "
+                    "then use submit_plan early. Do not spend multiple web_search or read_source "
+                    "turns doing full research yourself before submit_plan — delegate research "
+                    "and reporting to specialist roles as soon as scope is clear. Take the union "
+                    "of every requirement in the original task brief and the human's clarifications "
+                    "or review notes so no brief requirement is dropped. Assign at least two "
+                    "existing specialist roles "
                     "with distinct deliverables and machine acceptance criteria. "
                     "Let independent assignments start without dependencies. Name each required "
                     "publication and its producer in the assignment and declare the dependency "

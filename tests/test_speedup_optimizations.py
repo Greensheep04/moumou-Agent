@@ -42,7 +42,7 @@ def test_deepseek_profile_defaults_to_low_reasoning_and_90s_timeout(monkeypatch)
         monkeypatch.delenv(var, raising=False)
 
     ds = LLMSettings.public_from_env(profile="deepseek", dotenv=".env.missing")
-    assert ds.timeout_s == 90.0 < 300.0
+    assert ds.timeout_s == 180.0 < 300.0
     assert ds.reasoning_effort == "low"
     assert LLM_PROFILES["deepseek"].reasoning_effort == "low"
 
@@ -537,3 +537,315 @@ async def test_wall_clock_wrapup_and_submission_guard(tmp_path):
     assert any(e.name == "budget_wrapup" for e in events)
     assert any(e.name == "budget_tool_deferred" and e.payload.get("tool") == "shell" for e in events)
     assert seen_tool_errors, "low_wall_submit must reserve final calls for submission/blocker"
+
+
+# -- Round-2 retest root-cause fixes: per-attempt timeout, open options, FileHuman recovery, review revise --
+
+
+async def test_deepseek_per_attempt_timeout_gives_fresh_budget_to_retries(monkeypatch):
+    real_sleep = asyncio.sleep
+
+    async def fast_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", fast_sleep)
+    attempts = 0
+
+    class _SlowThenOkTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                await real_sleep(0.25)  # exceeds per-attempt timeout_s=0.10
+                raise AssertionError("should have timed out before returning")
+            await real_sleep(0.04)  # succeeds within its OWN fresh 0.10s window
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=(
+                    b'data: {"model":"deepseek-flash","choices":[{"delta":{"content":"fresh-ok"}}]}\n\n'
+                    b"data: [DONE]\n\n"
+                ),
+            )
+
+    client = DeepSeekClient(
+        api_key="sk-test",
+        base_url="https://api.deepseek.com",
+        model="deepseek-flash",
+        timeout_s=0.10,
+        max_retries=2,
+        reasoning_effort="low",
+        stream=True,
+        idle_timeout_s=0.10,
+        transport=_SlowThenOkTransport(),
+    )
+    diag: list[dict] = []
+    try:
+        resp = await client.chat([{"role": "user", "content": "long"}], diag=diag)
+    finally:
+        await client.aclose()
+
+    assert attempts == 2
+    assert resp.content == "fresh-ok"
+    assert diag[0]["status"] == "timeout" and diag[0]["retrying"] is True
+    assert diag[1]["status"] == 200 and diag[1]["retrying"] is False
+
+
+async def test_question_with_options_accepts_free_text_and_extra_constraints(tmp_path):
+    from moumou.contracts import HumanRequest, HumanResponse
+    from moumou.eval.human import FileHuman
+    from moumou.ui.session import validate_response
+
+    req = HumanRequest(
+        id="q_opts", task_id="t1", agent_id="fund_manager@t1", kind="question",
+        summary="Risk tolerance?",
+        options=["Aggressive", "Balanced"],
+    )
+    augmented = HumanResponse(
+        request_id="q_opts",
+        text="Aggressive\nExclusions: no tobacco, alcohol, weapons, gambling; single holding <=25%.",
+    )
+    assert validate_response(req, augmented).text == augmented.text
+
+    human = FileHuman(tmp_path / "human", poll_interval_s=0.005, retry_invalid=True)
+    task = asyncio.create_task(human.ask(req))
+    pending_file = tmp_path / "human" / "pending" / "q_opts.json"
+    for _ in range(100):
+        if pending_file.exists():
+            break
+        await asyncio.sleep(0.005)
+    assert pending_file.is_file()
+    (tmp_path / "human" / "responses" / "q_opts.json").write_text(
+        json.dumps(augmented.model_dump(mode="json")), encoding="utf-8",
+    )
+    ans = await asyncio.wait_for(task, 3)
+    assert "no tobacco" in (ans.text or "")
+
+    js = Path("src/moumou/web/static/app.js").read_text(encoding="utf-8")
+    assert "打回修改" in js and "补充约束或直接输入自定义答复" in js
+
+
+async def test_file_human_retry_invalid_quarantines_bad_reply_and_recovers(tmp_path):
+    from moumou.contracts import HumanRequest
+    from moumou.eval.human import FileHuman
+
+    observed: list[str] = []
+    human = FileHuman(
+        tmp_path / "human",
+        poll_interval_s=0.005,
+        retry_invalid=True,
+        on_response=lambda _req, resp: observed.append(resp.text or ""),
+    )
+    req = HumanRequest(
+        id="q_retry", task_id="t1", agent_id="lead@t1", kind="question",
+        summary="Confirm rules", options=["Default", "Custom"],
+    )
+    task = asyncio.create_task(human.ask(req))
+    pending_file = tmp_path / "human" / "pending" / "q_retry.json"
+    resp_file = tmp_path / "human" / "responses" / "q_retry.json"
+    for _ in range(100):
+        if pending_file.exists():
+            break
+        await asyncio.sleep(0.005)
+
+    # 1) Malformed JSON is quarantined without crashing the waiter
+    resp_file.write_text("{not valid json", encoding="utf-8")
+    for _ in range(100):
+        if not resp_file.exists():
+            break
+        await asyncio.sleep(0.005)
+    assert not task.done()
+    assert pending_file.is_file()
+    assert observed == []
+    assert list((tmp_path / "human" / "rejected").glob("q_retry-*.error.json"))
+
+    # 2) Empty text is also quarantined
+    resp_file.write_text(json.dumps({"request_id": "q_retry", "text": "   "}), encoding="utf-8")
+    for _ in range(100):
+        if not resp_file.exists():
+            break
+        await asyncio.sleep(0.005)
+    assert not task.done()
+    assert observed == []
+
+    # 3) Valid answer completes cleanly
+    resp_file.write_text(json.dumps({"request_id": "q_retry", "text": "4 rooms, 08:00-18:00"}), encoding="utf-8")
+    ans = await asyncio.wait_for(task, 3)
+    assert ans.text == "4 rooms, 08:00-18:00"
+    assert observed == ["4 rooms, 08:00-18:00"]
+
+
+async def test_cli_human_review_revise_runs_bounded_revision_and_approves(tmp_path, monkeypatch):
+    import os
+    from test_eval_cases import write_cases
+    from moumou.eval import cli
+    from moumou.eval.cases import load_cases
+
+    source = write_cases(tmp_path / "cases", source_kind="supplementary")
+    readme = source / "README.md"
+    readme.write_text(readme.read_text(encoding="utf-8").replace(
+        " | [Task 2](scenario_1 with spaces/03_task_2.md)", "",
+    ), encoding="utf-8")
+    (source / "scenario_1 with spaces/03_task_2.md").unlink()
+    case = load_cases(source)[0]
+    destination = tmp_path / "revise-session"
+    seen_briefs: list[str] = []
+
+    def script(messages, tools):
+        if {t.get("function", {}).get("name") for t in (tools or [])} == {"submit_lesson"}:
+            return LLMResponse(tool_calls=[ToolCall(id="l", name="submit_lesson", args={"lessons": []})])
+        brief = messages[1]["content"]
+        if messages[-1]["role"] != "tool":
+            seen_briefs.append(brief)
+            body = "revised with exclusions" if "Mandatory Human Review Revision" in brief else "initial draft"
+            return LLMResponse(
+                tool_calls=[ToolCall(id="w", name="write_file", args={"path": "out.txt", "content": body})],
+                usage_present=True, tokens_in=15, tokens_out=5,
+            )
+        return LLMResponse(
+            tool_calls=[ToolCall(id="s", name="submit_result", args={"summary": "delivered", "files": ["out.txt"]})],
+            usage_present=True, tokens_in=15, tokens_out=5,
+        )
+
+    settings = LLMSettings(
+        api_key="offline-key", model="offline-model",
+        base_url="https://offline.invalid", timeout_s=5,
+    )
+    monkeypatch.setattr(LLMSettings, "from_env", classmethod(lambda cls, profile=None: settings))
+    monkeypatch.setattr("moumou.adapters.DeepSeekClient", lambda **kwargs: FakeLLM(script))
+    monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
+        "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
+    })
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+
+    args = cli.parse_args([
+        "--tasks", str(source), "--scenario", case.id, "--out", str(destination),
+        "--human", "files", "--review-revisions", "1",
+    ])
+    suite = asyncio.create_task(cli.run_suite(args, [case]))
+    review_options_seen: list[list[str]] = []
+
+    async def controller():
+        answered = set()
+        pending = destination / case.id / "human/pending"
+        while not suite.done():
+            for path in sorted(pending.glob("*.json")):
+                if path.stem in answered:
+                    continue
+                req = json.loads(path.read_text(encoding="utf-8"))["request"]
+                review_options_seen.append(list(req["options"]))
+                if len(review_options_seen) == 1:
+                    reply_obj = {
+                        "request_id": req["id"], "decision": "revise",
+                        "text": "Missing exclusion constraints: exclude tobacco and weapons.",
+                    }
+                else:
+                    reply_obj = {
+                        "request_id": req["id"], "decision": "approve",
+                        "text": "Revision includes exclusions; approved.",
+                    }
+                target = destination / case.id / "human/responses" / f"{req['id']}.json"
+                tmp = target.with_suffix(".tmp")
+                tmp.write_text(json.dumps(reply_obj), encoding="utf-8")
+                os.replace(tmp, target)
+                answered.add(path.stem)
+            await asyncio.sleep(0.005)
+
+    ctrl = asyncio.create_task(controller())
+    try:
+        code, _ = await asyncio.wait_for(asyncio.gather(suite, ctrl), timeout=15)
+    finally:
+        for t in (suite, ctrl):
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(suite, ctrl, return_exceptions=True)
+
+    assert code == 0
+    assert review_options_seen == [["approve", "revise", "reject"], ["approve", "reject"]]
+    assert any("exclude tobacco and weapons" in b for b in seen_briefs)
+    manifest = json.loads((destination / "test.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "human_accepted"
+    task_rec = manifest["scenarios"][0]["tasks"][0]
+    assert task_rec["quality_status"] == "human_accepted"
+    assert len(task_rec["review_revisions"]) == 1
+    assert "exclude tobacco" in task_rec["review_revisions"][0]["feedback"]
+
+
+async def test_web_worker_review_revise_runs_revision_loop(tmp_path, monkeypatch):
+    import os
+    from moumou.web import worker as web_worker
+
+    run_root = tmp_path / "web_run"
+    run_root.mkdir()
+    env_file = tmp_path / ".env"
+    env_file.write_text("DEEPSEEK_API_KEY_OFFICIAL=sk-test\n", encoding="utf-8")
+    (run_root / "test.json").write_text(json.dumps({
+        "status": "queued",
+        "scenarios": [{
+            "scenario_id": "scenario_1",
+            "goal": "Write a brief note",
+            "llm_profile": "deepseek",
+            "reasoning_effort": "low",
+        }],
+    }), encoding="utf-8")
+
+    seen_goals: list[str] = []
+
+    def script(messages, tools):
+        if {t.get("function", {}).get("name") for t in (tools or [])} == {"submit_lesson"}:
+            return LLMResponse(tool_calls=[ToolCall(id="l", name="submit_lesson", args={"lessons": []})])
+        brief = messages[1]["content"]
+        if messages[-1]["role"] != "tool":
+            seen_goals.append(brief)
+            content = "v2 with summary table" if "人工审阅打回修改" in brief else "v1 draft"
+            return LLMResponse(tool_calls=[
+                ToolCall(id="w", name="write_file", args={"path": "note.md", "content": content})
+            ])
+        return LLMResponse(tool_calls=[
+            ToolCall(id="s", name="submit_result", args={"summary": "ready", "files": ["note.md"]})
+        ])
+
+    monkeypatch.setattr(web_worker, "DeepSeekClient", lambda **kwargs: FakeLLM(script))
+    worker_task = asyncio.create_task(web_worker.run_until_stopped(run_root, env_file, "auto"))
+    reviews = 0
+
+    async def controller():
+        nonlocal reviews
+        answered = set()
+        pending = run_root / "scenario_1" / "human" / "pending"
+        while not worker_task.done():
+            if pending.is_dir():
+                for path in sorted(pending.glob("*.json")):
+                    if path.stem in answered:
+                        continue
+                    req = json.loads(path.read_text(encoding="utf-8"))["request"]
+                    reviews += 1
+                    assert "revise" in req["options"]
+                    reply_obj = (
+                        {"request_id": req["id"], "decision": "revise", "text": "Please add a summary table."}
+                        if reviews == 1
+                        else {"request_id": req["id"], "decision": "approve", "text": "Looks good."}
+                    )
+                    target = run_root / "scenario_1" / "human" / "responses" / f"{req['id']}.json"
+                    tmp = target.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(reply_obj), encoding="utf-8")
+                    os.replace(tmp, target)
+                    answered.add(path.stem)
+            await asyncio.sleep(0.005)
+
+    ctrl = asyncio.create_task(controller())
+    try:
+        await asyncio.wait_for(asyncio.gather(worker_task, ctrl), timeout=15)
+    finally:
+        for t in (worker_task, ctrl):
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(worker_task, ctrl, return_exceptions=True)
+
+    assert reviews == 2
+    assert any("Please add a summary table" in g for g in seen_goals)
+    manifest = json.loads((run_root / "test.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "human_accepted"
+    task_res = json.loads((run_root / "scenario_1" / "task_1-result.json").read_text(encoding="utf-8"))
+    assert task_res["quality_status"] == "human_accepted"
+    assert len(task_res["review_revisions"]) == 1

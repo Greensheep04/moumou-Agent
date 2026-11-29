@@ -230,6 +230,7 @@ class Engine:
         *,
         acceptance: list | None = None,
         budget: Budget | None = None,
+        deps: list[str] | None = None,
     ) -> TaskNode:
         self._ensure_bootstrap_role()
         seq = self.repo.count_root_tasks() + 1
@@ -239,6 +240,7 @@ class Engine:
             conversation_id=self.settings.conversation_id,
             goal=goal,
             role=BOOTSTRAP_ROLE,
+            deps=list(deps or []),
             acceptance=acceptance or [],
             budget=budget or Budget(),
         )

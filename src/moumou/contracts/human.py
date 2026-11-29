@@ -40,7 +40,7 @@ class HumanRequest(BaseModel):
 
 class HumanResponse(BaseModel):
     request_id: str
-    decision: Literal["approve", "reject"] | None = None
+    decision: Literal["approve", "reject", "revise"] | None = None
     text: str | None = None
 
 

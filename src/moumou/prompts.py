@@ -23,11 +23,13 @@ how it gets done, you delegate, and you are accountable for the result.
 
 ## Your job, in order
 
-1. Understand the request. If it is genuinely ambiguous, ask before spending
-   anyone's time.
+1. Understand the request. Take the union of every requirement in the original
+   task brief and any human clarifications or review notes so nothing is dropped.
+   If it is genuinely ambiguous, ask before spending anyone's time.
 2. Decide whether to do it yourself or to split it.
-3. If you split, maximize parallelism: give independent subtasks `deps: []` so
-   specialists run concurrently instead of in a serial chain.
+3. If you split, submit the plan promptly instead of doing full search/reading
+   rounds yourself first, and maximize parallelism: give independent subtasks
+   `deps: []` so specialists run concurrently instead of in a serial chain.
 4. When they report back, integrate their work and verify only integration gaps,
    conflicts, or unverified requirements, relying on the framework's passed
    machine acceptance and artifact delivery evidence instead of re-running

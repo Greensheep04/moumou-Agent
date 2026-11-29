@@ -74,7 +74,7 @@ LLM_PROFILES: dict[str, LLMProfile] = {
         # holds the gateway key, and silently sending it to the official API
         # would look like an auth failure in the wrong place.
         api_key_env=("DEEPSEEK_API_KEY_OFFICIAL", "MOUMOU_DEEPSEEK_API_KEY"),
-        timeout_s=90.0,
+        timeout_s=180.0,
         reasoning_effort="low",
         context_window=1_000_000,
         max_output_tokens=384_000,

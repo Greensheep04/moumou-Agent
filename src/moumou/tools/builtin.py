@@ -86,7 +86,11 @@ class AskHumanTool:
             "options": {
                 "type": "array", "items": {"type": "string", "minLength": 1},
                 "minItems": 2, "maxItems": 12, "uniqueItems": True,
-                "description": "Optional single-choice answers. Omit for a free-text question.",
+                "description": (
+                    "Optional suggested choices for a narrow single-dimension question. "
+                    "Omit for multi-point requirements, rules, or constraints so the human "
+                    "can reply freely in one message."
+                ),
             },
         },
         "required": ["question"],

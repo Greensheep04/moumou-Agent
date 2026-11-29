@@ -81,7 +81,9 @@ async def execute(root: Path, env_file: Path, approval_mode: str) -> None:
         )
         manifest["reasoning_effort"] = reasoning_effort
         dialogue = scenario / "dialogue.jsonl"
-        human = FileHuman(scenario / "human", secrets=secrets, transcript_path=dialogue)
+        human = FileHuman(
+            scenario / "human", secrets=secrets, transcript_path=dialogue, retry_invalid=True,
+        )
         human.set_phase(PHASE)
         llm = RecordingLLM(DeepSeekClient(
             api_key=profile.api_key, model=profile.model,
@@ -108,59 +110,101 @@ async def execute(root: Path, env_file: Path, approval_mode: str) -> None:
                 engine.gate.record_tool_starts = True
                 engine.runner.scenario_clock = ExecutionClock("scenario", 1800)
                 human.waiting = engine.runner.wait_for_human
-                node = engine.submit(entry["goal"], budget=Budget(max_steps=80))
-                lead = engine.roles.get(SCENARIO, node.role)
-                if lead is not None and runtime_environment_summary() not in lead.description:
-                    engine.roles.revise(
-                        SCENARIO, lead.name,
-                        lead.description + "\n\n" + runtime_environment_summary(),
+                max_revisions = 2
+                revisions_used = 0
+                revision_history: list[dict] = []
+                current_goal = entry["goal"]
+                prev_root_id: str | None = None
+                while True:
+                    node = engine.submit(
+                        current_goal,
+                        budget=Budget(max_steps=80),
+                        deps=[prev_root_id] if prev_root_id else None,
                     )
-                atomic_json(root / "active.json", {
-                    "scenario_id": SCENARIO, "phase": PHASE, "scenario_root": str(scenario),
-                    "human_pending": str(scenario / "human" / "pending"),
-                    "manifest": str(manifest_file),
-                })
-                manifest["status"] = "running"
-                atomic_json(manifest_file, manifest)
-                async with engine.runner.scenario_clock.enforce():
-                    await engine.run()
-                final = engine.repo.get(node.id)
-                if final.status != "DONE":
-                    entry["error"] = final.error
-                    status = "agent_incomplete"
-                    return
-                role = engine.roles.get(SCENARIO, final.role)
-                workspace = Path(engine.runner._instance(final, role).workspace)
-                publication = engine.repo.published_version(final.id)
-                if publication and publication["files"]:
-                    workspace, _ = engine.runner._published_source(workspace, final.id)
-                snapshot = capture_artifact_snapshot(
-                    scenario, workspace, final, PHASE, secrets=secrets,
-                )
-                verdicts = [record for record in engine.trace.query(final.id)
-                            if record.kind == "acceptance" and record.name == "verdict"]
-                result = {
-                    "root_task_id": final.id, "root_status": final.status,
-                    "result": final.result.model_dump(mode="json"), "artifact_snapshot": snapshot,
-                    "root_machine_accepted": (
-                        verdicts[-1].payload.get("ok") if verdicts and final.acceptance else None
-                    ),
-                    "quality_status": "pending", "acceptance": [
-                        {"name": record.name, "status": record.status,
-                         "ok": record.payload.get("ok")}
-                        for record in engine.trace.query(final.id) if record.kind == "acceptance"
-                    ],
-                }
-                atomic_json(scenario / "task_1-result.json", sanitize_evidence(result, secrets))
-                decision = await human.ask(HumanRequest(
-                    kind="review", task_id=final.id, agent_id="web-review",
-                    project_id=SCENARIO, conversation_id="web", role=final.role,
-                    summary="请查看交付结果，再决定是否接受。",
-                    options=["approve", "reject"],
-                ))
-                status = "human_accepted" if decision.decision == "approve" else "quality_rejected"
-                result["quality_status"] = status
-                atomic_json(scenario / "task_1-result.json", sanitize_evidence(result, secrets))
+                    lead = engine.roles.get(SCENARIO, node.role)
+                    if lead is not None and runtime_environment_summary() not in lead.description:
+                        engine.roles.revise(
+                            SCENARIO, lead.name,
+                            lead.description + "\n\n" + runtime_environment_summary(),
+                        )
+                    atomic_json(root / "active.json", {
+                        "scenario_id": SCENARIO, "phase": PHASE, "scenario_root": str(scenario),
+                        "human_pending": str(scenario / "human" / "pending"),
+                        "manifest": str(manifest_file),
+                    })
+                    manifest["status"] = "running"
+                    atomic_json(manifest_file, manifest)
+                    async with engine.runner.scenario_clock.enforce():
+                        await engine.run()
+                    final = engine.repo.get(node.id)
+                    if final.status != "DONE":
+                        entry["error"] = final.error
+                        status = "agent_incomplete"
+                        return
+                    role = engine.roles.get(SCENARIO, final.role)
+                    workspace = Path(engine.runner._instance(final, role).workspace)
+                    publication = engine.repo.published_version(final.id)
+                    if publication and publication["files"]:
+                        workspace, _ = engine.runner._published_source(workspace, final.id)
+                    if revisions_used > 0:
+                        old_art = scenario / f"{PHASE}-artifacts"
+                        if old_art.exists():
+                            old_art.replace(scenario / f"{PHASE}-artifacts-rev{revisions_used - 1}")
+                    snapshot = capture_artifact_snapshot(
+                        scenario, workspace, final, PHASE, secrets=secrets,
+                    )
+                    verdicts = [record for record in engine.trace.query(final.id)
+                                if record.kind == "acceptance" and record.name == "verdict"]
+                    result = {
+                        "root_task_id": final.id, "root_status": final.status,
+                        "result": final.result.model_dump(mode="json"), "artifact_snapshot": snapshot,
+                        "root_machine_accepted": (
+                            verdicts[-1].payload.get("ok") if verdicts and final.acceptance else None
+                        ),
+                        "quality_status": "pending", "acceptance": [
+                            {"name": record.name, "status": record.status,
+                             "ok": record.payload.get("ok")}
+                            for record in engine.trace.query(final.id) if record.kind == "acceptance"
+                        ],
+                    }
+                    if revision_history:
+                        result["review_revisions"] = list(revision_history)
+                    atomic_json(scenario / "task_1-result.json", sanitize_evidence(result, secrets))
+                    can_revise = revisions_used < max_revisions
+                    decision = await human.ask(HumanRequest(
+                        kind="review", task_id=final.id, agent_id="web-review",
+                        project_id=SCENARIO, conversation_id="web", role=final.role,
+                        summary=(
+                            "请查看交付结果，再决定是否接受、打回修改或拒绝。"
+                            if can_revise else "请查看修订后的交付结果，再决定是否接受。"
+                        ),
+                        context=(
+                            "选择“打回修改”时请在备注框写明需要补充或修正的要求。"
+                            if can_revise else ""
+                        ),
+                        options=["approve", "revise", "reject"] if can_revise else ["approve", "reject"],
+                    ))
+                    if decision.decision == "revise" and can_revise:
+                        feedback = (decision.text or "").strip()
+                        revision_history.append({
+                            "round": revisions_used + 1,
+                            "root_task_id": final.id,
+                            "feedback": feedback,
+                            "summary": final.result.summary if final.result else "",
+                        })
+                        revisions_used += 1
+                        prev_root_id = final.id
+                        current_goal = (
+                            f"{entry['goal']}\n\n"
+                            f"## 人工审阅打回修改（第 {revisions_used} 轮）\n"
+                            "请保留已有正确成果，并逐条补齐/修正以下审阅意见：\n"
+                            f"{feedback}"
+                        )
+                        continue
+                    status = "human_accepted" if decision.decision == "approve" else "quality_rejected"
+                    result["quality_status"] = status
+                    atomic_json(scenario / "task_1-result.json", sanitize_evidence(result, secrets))
+                    break
         finally:
             await llm.aclose()
     except (asyncio.CancelledError, KeyboardInterrupt):

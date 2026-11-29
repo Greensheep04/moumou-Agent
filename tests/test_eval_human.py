@@ -96,7 +96,7 @@ async def test_decisions_require_an_explicit_human_reply(tmp_path, kind):
 @pytest.mark.parametrize(("kind", "options", "payload"), [
     ("question", [], {"request_id": "another", "text": "not the pending answer"}),
     ("question", [], {}),
-    ("question", ["A", "B"], {"text": "C"}),
+    ("review", ["approve", "revise", "reject"], {"decision": "revise", "text": "   "}),
     ("approval", ["approve", "reject"], {"text": "possibly"}),
     ("review", ["approve", "reject"], {"decision": "maybe"}),
     ("approval", ["reject"], {"decision": "approve"}),

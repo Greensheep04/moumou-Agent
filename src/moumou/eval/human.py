@@ -161,7 +161,8 @@ class RecordingLLM:
 
 class FileHuman:
     def __init__(
-        self, root, *, secrets=(), on_response=None, transcript_path=None, poll_interval_s=0.2
+        self, root, *, secrets=(), on_response=None, transcript_path=None, poll_interval_s=0.2,
+        retry_invalid=False,
     ):
         if poll_interval_s <= 0:
             raise ValueError("human polling interval must be positive")
@@ -177,6 +178,7 @@ class FileHuman:
         self.phase = "initialization"
         self.on_response = on_response
         self.poll_interval_s = poll_interval_s
+        self.retry_invalid = bool(retry_invalid)
         self.exchanges = []
         self._begin_lock = asyncio.Lock()
         self.waiting = None
@@ -218,18 +220,24 @@ class FileHuman:
         response = HumanResponse.model_validate(payload)
         if response.request_id != req.id:
             raise ValueError("human response id does not match the pending request")
-        if req.kind in {"approval", "review"} and response.decision not in {"approve", "reject"}:
-            raise ValueError("human approval or review requires an explicit decision")
+        if req.kind == "approval" and response.decision not in {"approve", "reject"}:
+            raise ValueError("human approval requires an explicit approve or reject decision")
+        if req.kind == "review" and response.decision not in {"approve", "reject", "revise"}:
+            raise ValueError("human review requires an explicit decision")
         if req.kind == "question" and (response.text is None or not response.text.strip()):
             raise ValueError("a real non-empty answer is required for a human question")
-        if req.kind == "question" and req.options and response.text not in req.options:
-            raise ValueError("human response is outside the offered options")
         if (
             req.kind in {"approval", "review"}
             and req.options
             and response.decision not in req.options
         ):
             raise ValueError("human decision is outside the offered options")
+        if (
+            req.kind == "review"
+            and response.decision == "revise"
+            and (response.text is None or not response.text.strip())
+        ):
+            raise ValueError("human review revision requires non-empty feedback text")
         return HumanResponse.model_validate(
             self.recorder.clean(response.model_dump(mode="json"))
         )
@@ -264,13 +272,47 @@ class FileHuman:
             raise ValueError("human transport record must be an object")
         return payload
 
+    def _quarantine_invalid(self, req, path, phase, exc):
+        rejected_dir = self.root / "rejected"
+        rejected_dir.mkdir(parents=True, exist_ok=True)
+        stamp = f"{req.id}-{int(monotonic() * 1000)}"
+        suffix = 0
+        target = rejected_dir / f"{stamp}.json"
+        while target.exists():
+            suffix += 1
+            target = rejected_dir / f"{stamp}-{suffix}.json"
+        try:
+            if path.is_symlink():
+                path.unlink()
+            elif path.exists():
+                path.replace(target)
+        except OSError:
+            path.unlink(missing_ok=True)
+        error_note = self.recorder.clean({
+            "request_id": req.id,
+            "error": str(exc),
+            "ts": _now(),
+            "hint": "Rewrite responses/<id>.json with a valid payload; pending request remains active.",
+        })
+        target.with_suffix(".error.json").write_text(
+            json.dumps(error_note, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        self._event("human_response_invalid", phase, request_id=req.id, error=str(exc))
+
     async def _wait_response(self, req, phase, started):
         path = self.root / "responses" / f"{req.id}.json"
-        if not path.exists():
-            with self._waiting(req):
-                while not path.exists():
-                    await asyncio.sleep(self.poll_interval_s)
-        return await self._finish(req, self._read_transport_json(path), phase, started)
+        while True:
+            if not path.exists():
+                with self._waiting(req):
+                    while not path.exists():
+                        await asyncio.sleep(self.poll_interval_s)
+            try:
+                payload = self._read_transport_json(path)
+                return await self._finish(req, payload, phase, started)
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                if not self.retry_invalid:
+                    raise
+                self._quarantine_invalid(req, path, phase, exc)
 
     async def ask(self, req):
         phase, started = await self._begin(req)
@@ -387,8 +429,18 @@ class ConsoleHuman(FileHuman):
                 text = await asyncio.to_thread(input, "Your answer: ")
             if req.kind in {"approval", "review"}:
                 decision, _, note = text.strip().partition(" ")
-                if decision.lower() not in {"approve", "reject"}:
-                    print("Enter approve or reject explicitly, with an optional note.", flush=True)
+                allowed = (
+                    set(req.options) if req.options
+                    else ({"approve", "reject", "revise"} if req.kind == "review" else {"approve", "reject"})
+                )
+                if decision.lower() not in allowed:
+                    if "revise" in allowed:
+                        print("Enter approve, revise, or reject explicitly, with an optional note.", flush=True)
+                    else:
+                        print("Enter approve or reject explicitly, with an optional note.", flush=True)
+                    continue
+                if decision.lower() == "revise" and not note.strip():
+                    print("Enter revision feedback after 'revise', e.g.: revise add missing constraints.", flush=True)
                     continue
                 payload = {
                     "request_id": req.id, "decision": decision.lower(), "text": note or None,
@@ -396,9 +448,6 @@ class ConsoleHuman(FileHuman):
             else:
                 if not text.strip():
                     print("Enter a non-empty answer to the original question.", flush=True)
-                    continue
-                if req.options and text not in req.options:
-                    print("Choose one of the displayed options.", flush=True)
                     continue
                 payload = {"request_id": req.id, "text": text}
             return await self._finish(req, payload, phase, started)

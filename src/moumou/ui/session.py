@@ -114,13 +114,14 @@ def validate_response(request: HumanRequest, response: HumanResponse) -> HumanRe
             raise ValueError("a clarification answer is not a tool approval")
         if parsed.text is None or not parsed.text.strip():
             raise ValueError("a question requires a non-empty answer")
-        if request.options and parsed.text not in request.options:
-            raise ValueError("answer must match one of the original options")
     else:
-        if parsed.decision not in {"approve", "reject"}:
-            raise ValueError("approval/review requires explicit approve or reject")
+        allowed = {"approve", "reject", "revise"} if request.kind == "review" else {"approve", "reject"}
+        if parsed.decision not in allowed:
+            raise ValueError("approval/review requires an explicit decision")
         if request.options and parsed.decision not in request.options:
             raise ValueError("decision is outside the original options")
+        if parsed.decision == "revise" and (parsed.text is None or not parsed.text.strip()):
+            raise ValueError("revision requires non-empty feedback text")
     return parsed
 
 

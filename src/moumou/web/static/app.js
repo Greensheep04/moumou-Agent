@@ -336,46 +336,67 @@ function questionCard(item) {
   }
   const choice = request.kind === "question" && request.options.length;
   const draftKey = state.id + ":" + request.id;
-  let input;
+  const noteKey = draftKey + ":note";
   if (choice) {
     for (const option of request.options) {
       const label = node("label", undefined, "option");
       const radio = node("input");
-      Object.assign(radio, {type: "radio", name: "choice", value: option, required: true});
+      Object.assign(radio, {type: "radio", name: "choice", value: option});
       radio.checked = state.drafts.get(draftKey) === option;
       radio.addEventListener("change", () => state.drafts.set(draftKey, option));
       label.append(radio, node("span", option));
       form.append(label);
     }
-  } else {
-    input = node("textarea");
-    input.rows = request.kind === "question" ? 4 : 2;
-    input.required = request.kind === "question";
-    input.placeholder = input.required ? "输入答复，可使用多段文字" : "备注（可选）";
-    input.setAttribute("aria-label", input.placeholder);
-    input.value = state.drafts.get(draftKey) || "";
-    input.addEventListener("input", () => state.drafts.set(draftKey, input.value));
-    form.append(input);
   }
-  const labels = request.kind === "question" ? [["发送答复", ""]] : [["批准", "approve"], ["拒绝", "reject"]];
+  const input = node("textarea");
+  input.rows = request.kind === "question" ? (choice ? 3 : 4) : 2;
+  input.required = request.kind === "question" && !choice;
+  input.placeholder = choice
+    ? "补充约束或直接输入自定义答复（可选，将与所选项一并提交）"
+    : (request.kind === "question" ? "输入答复，可使用多段文字" : "备注（打回修改时请填写具体意见）");
+  input.setAttribute("aria-label", input.placeholder);
+  const textDraftKey = choice ? noteKey : draftKey;
+  input.value = state.drafts.get(textDraftKey) || "";
+  input.addEventListener("input", () => state.drafts.set(textDraftKey, input.value));
+  form.append(input);
+  const canRevise = request.kind === "review" && (request.options || []).includes("revise");
+  const labels = request.kind === "question"
+    ? [["发送答复", ""]]
+    : (canRevise
+      ? [["批准", "approve"], ["打回修改", "revise"], ["拒绝", "reject"]]
+      : [["批准", "approve"], ["拒绝", "reject"]]);
   for (const [label, value] of labels) {
-    const element = node("button", label, value === "reject" ? "plain" : "primary");
+    const element = node("button", label, value === "reject" || value === "revise" ? "plain" : "primary");
     Object.assign(element, {type: "submit", value});
     form.append(element);
   }
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const text = choice ? new FormData(form).get("choice") : input.value;
+    const decision = e.submitter.value || null;
+    const chosen = choice ? (new FormData(form).get("choice") || "") : "";
+    const note = input.value.trim();
+    const text = choice ? (chosen && note ? `${chosen}\n${note}` : (chosen || note)) : input.value;
+    if (request.kind === "question" && !String(text || "").trim()) {
+      error("请选择一个选项，或在输入框填写自定义答复。");
+      input.focus();
+      return;
+    }
+    if (decision === "revise" && !note) {
+      error("打回修改前，请先在备注框写明需要补充或修改的具体要求。");
+      input.focus();
+      return;
+    }
     const revision = browserRequest;
     const buttons = [...form.querySelectorAll("button")];
     buttons.forEach((b) => { b.disabled = true; });
     try {
       await api(apiPath("/answer"), {
         archive_sha256: item.archive_sha256,
-        response: {request_id: request.id, text: text || null, decision: e.submitter.value || null},
+        response: {request_id: request.id, text: text || null, decision},
       });
       if (revision !== browserRequest) return;
       state.drafts.delete(draftKey);
+      state.drafts.delete(noteKey);
       if (!state.consumed.has(request.id)) {
         state.staged.add(request.id);
         $("current-activity").textContent = "答复已提交，等待代理接收";

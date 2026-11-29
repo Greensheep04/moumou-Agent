@@ -200,6 +200,12 @@ def parse_args(argv=None):
         default="human",
         help="real post-delivery quality review; deferred never implies success",
     )
+    parser.add_argument(
+        "--review-revisions",
+        type=int,
+        default=1,
+        help="max bounded revision rounds when human review selects 'revise' with feedback",
+    )
     parser.add_argument("--plan", action="store_true", help="inspect sources without API calls")
     parser.add_argument(
         "--reuse-sources", default=None,
@@ -715,6 +721,7 @@ async def run_suite(args, scenarios):
                 secrets=secrets,
                 transcript_path=transcript,
                 on_response=accept_response,
+                retry_invalid=True,
             )
             transport_attempts = [] if llm_transport == "stream" else None
 
@@ -927,103 +934,161 @@ async def run_suite(args, scenarios):
                         },
                     )
                     search_before = search.stats()
-                    node = submit_teacher_task(
-                        engine, scenario, goal, budget, previous_root=previous
-                    )
-                    entry["workspaces"] = {
-                        role: str(path) for role, path in team.workspaces.items()
-                    }
                     began = monotonic()
-                    if scenario_began is None:
-                        scenario_began = began
-                        scenario_clock = ExecutionClock(
-                            "scenario", scenario_timeout, started=began,
-                            closeout_s=min(_SCENARIO_CLOSEOUT_S, scenario_timeout),
+                    max_revisions = max(0, int(getattr(args, "review_revisions", 1)))
+                    revisions_used = 0
+                    revision_history: list[dict] = []
+                    current_goal = goal
+                    parent_prev = previous
+                    while True:
+                        if scenario_clock is not None and scenario_clock.remaining <= 0:
+                            raise ExecutionDeadline("scenario")
+                        node = submit_teacher_task(
+                            engine, scenario, current_goal, budget, previous_root=parent_prev
                         )
-                        entry["instructor_task_posted_at"] = next(
-                            event.t0.isoformat() for event in engine.trace.query(node.id)
-                            if event.name == "instructor_task_posted"
-                        )
-                    active_node = node
-                    phase_clock = ExecutionClock("phase", float("inf"), started=began)
-                    engine.runner.scenario_clock = scenario_clock
-                    engine.runner.phase_clock = phase_clock
-                    engine.runner.later_tasks = len(scenario.tasks) - index
-                    atomic_json(root / "test.json", manifest)
-                    try:
-                        async with scenario_clock.enforce():
-                            await engine.run()
-                    except ExecutionDeadline as exc:
-                        if engine.repo.get(node.id).status != "DONE":
-                            raise
-                        # A formally published result survives cancellation during cleanup.
-                        entry["deadline_reached_after_publication"] = node.id
-                        entry["deadline_after_publication_scope"] = exc.scope
-                    task = _task_record(engine, node, monotonic() - began, phase)
-                    task["execution_elapsed_s"] = round(phase_clock.active_seconds, 6)
-                    task["human_wait_s"] = round(phase_clock.paused_seconds, 6)
-                    task["delivery_elapsed_s"] = task["elapsed_s"]
-                    task["workspaces"] = entry["workspaces"]
-                    capture_started = monotonic()
-                    current = engine.repo.get(node.id)
-                    artifact_source = Path(entry["workspaces"][current.role])
-                    publication = engine.repo.published_version(current.id)
-                    if current.status == "DONE" and publication and publication["files"]:
-                        artifact_source, _ = engine.runner._published_source(
-                            artifact_source, current.id
-                        )
-                    task["artifact_snapshot"] = capture_artifact_snapshot(
-                        folder, artifact_source, current, phase,
-                        secrets=secrets,
-                    )
-                    task["artifact_quote_evidence"] = capture_artifact_quote_evidence(
-                        folder, task["artifact_snapshot"], task,
-                        artifact_verifier.audit_records(),
-                        task_ids={item.id for item in _tree(engine.repo, node.id)},
-                        secrets=secrets,
-                    )
-                    task["evidence_capture_s"] = round(monotonic() - capture_started, 6)
-                    task = sanitize_evidence(task, secrets)
-                    entry["tasks"].append(task)
-                    atomic_json(folder / f"{phase}-result.json", task)
-                    atomic_json(root / "test.json", manifest)
-                    atomic_text(root / "report.md", _report(manifest))
-                    if task["root_status"] == "DONE" and args.quality_review == "human":
-                        request = HumanRequest(
-                            task_id=node.id,
-                            agent_id="instructor-session",
-                            kind="review",
-                            action="review_instructor_task",
-                            summary=f"Review {scenario.name}, Task {index} deliverables",
-                            context=(
-                                "Inspect the actual output and dialogue before deciding. "
-                                "Approval records your quality judgment; it does not create "
-                                "a machine acceptance check. Rejection stops later tasks "
-                                "in this group; independent groups can still proceed."
-                            ),
-                            options=["approve", "reject"],
-                            payload={"scenario_root": str(folder), "task": task},
-                        )
-                        paused_before_review = scenario_clock.paused_seconds
+                        entry["workspaces"] = {
+                            role: str(path) for role, path in team.workspaces.items()
+                        }
+                        if scenario_began is None:
+                            scenario_began = began
+                            scenario_clock = ExecutionClock(
+                                "scenario", scenario_timeout, started=began,
+                                closeout_s=min(_SCENARIO_CLOSEOUT_S, scenario_timeout),
+                            )
+                            entry["instructor_task_posted_at"] = next(
+                                event.t0.isoformat() for event in engine.trace.query(node.id)
+                                if event.name == "instructor_task_posted"
+                            )
+                        active_node = node
+                        phase_clock = ExecutionClock("phase", float("inf"), started=began)
+                        engine.runner.scenario_clock = scenario_clock
+                        engine.runner.phase_clock = phase_clock
+                        engine.runner.later_tasks = len(scenario.tasks) - index
+                        atomic_json(root / "test.json", manifest)
                         try:
-                            review = await human.ask(request)
-                        finally:
-                            task["quality_review_wait_s"] = round(
-                                scenario_clock.paused_seconds - paused_before_review, 6,
+                            async with scenario_clock.enforce():
+                                await engine.run()
+                        except ExecutionDeadline as exc:
+                            if engine.repo.get(node.id).status != "DONE":
+                                raise
+                            # A formally published result survives cancellation during cleanup.
+                            entry["deadline_reached_after_publication"] = node.id
+                            entry["deadline_after_publication_scope"] = exc.scope
+                        task = _task_record(engine, node, monotonic() - began, phase)
+                        task["execution_elapsed_s"] = round(phase_clock.active_seconds, 6)
+                        task["human_wait_s"] = round(phase_clock.paused_seconds, 6)
+                        task["delivery_elapsed_s"] = task["elapsed_s"]
+                        task["workspaces"] = entry["workspaces"]
+                        if revision_history:
+                            task["review_revisions"] = list(revision_history)
+                        capture_started = monotonic()
+                        current = engine.repo.get(node.id)
+                        artifact_source = Path(entry["workspaces"][current.role])
+                        publication = engine.repo.published_version(current.id)
+                        if current.status == "DONE" and publication and publication["files"]:
+                            artifact_source, _ = engine.runner._published_source(
+                                artifact_source, current.id
                             )
-                        task["quality_status"] = (
-                            "human_accepted" if review.decision == "approve" else "human_rejected"
+                        if revisions_used > 0:
+                            old_art = folder / f"{phase}-artifacts"
+                            if old_art.exists():
+                                old_art.replace(folder / f"{phase}-artifacts-rev{revisions_used - 1}")
+                            old_quote = folder / f"{phase}-artifact-quote-evidence.json"
+                            if old_quote.exists():
+                                old_quote.replace(
+                                    folder / f"{phase}-artifact-quote-evidence-rev{revisions_used - 1}.json"
+                                )
+                        task["artifact_snapshot"] = capture_artifact_snapshot(
+                            folder, artifact_source, current, phase,
+                            secrets=secrets,
                         )
-                        task["human_quality_response"] = review.model_dump(mode="json")
-                        task["verified_goal_success"] = (
-                            review.decision == "approve"
-                            and task["root_machine_accepted"] is not False
+                        task["artifact_quote_evidence"] = capture_artifact_quote_evidence(
+                            folder, task["artifact_snapshot"], task,
+                            artifact_verifier.audit_records(),
+                            task_ids={item.id for item in _tree(engine.repo, node.id)},
+                            secrets=secrets,
                         )
-                        task["quality_method"] = "actual_human_review"
-                        if index == len(scenario.tasks):
-                            entry["through_review_elapsed_s"] = round(
-                                monotonic() - scenario_began, 6
+                        task["evidence_capture_s"] = round(monotonic() - capture_started, 6)
+                        task = sanitize_evidence(task, secrets)
+                        if revisions_used == 0:
+                            entry["tasks"].append(task)
+                        else:
+                            entry["tasks"][-1] = task
+                        atomic_json(folder / f"{phase}-result.json", task)
+                        atomic_json(root / "test.json", manifest)
+                        atomic_text(root / "report.md", _report(manifest))
+                        if task["root_status"] == "DONE" and args.quality_review == "human":
+                            can_revise = revisions_used < max_revisions
+                            review_options = (
+                                ["approve", "revise", "reject"] if can_revise
+                                else ["approve", "reject"]
                             )
+                            revise_hint = (
+                                " Choose 'revise' with specific feedback text to return this task "
+                                "for a bounded revision pass, or 'reject' to permanently reject "
+                                "and stop later tasks in this group; independent groups can still "
+                                "proceed."
+                                if can_revise
+                                else " Rejection stops later tasks in this group; independent "
+                                     "groups can still proceed."
+                            )
+                            request = HumanRequest(
+                                task_id=node.id,
+                                agent_id="instructor-session",
+                                kind="review",
+                                action="review_instructor_task",
+                                summary=(
+                                    f"Review {scenario.name}, Task {index} deliverables"
+                                    + (f" (revision {revisions_used})" if revisions_used else "")
+                                ),
+                                context=(
+                                    "Inspect the actual output and dialogue before deciding. "
+                                    "Approval records your quality judgment; it does not create "
+                                    "a machine acceptance check." + revise_hint
+                                ),
+                                options=review_options,
+                                payload={"scenario_root": str(folder), "task": task},
+                            )
+                            paused_before_review = scenario_clock.paused_seconds
+                            try:
+                                review = await human.ask(request)
+                            finally:
+                                task["quality_review_wait_s"] = round(
+                                    scenario_clock.paused_seconds - paused_before_review, 6,
+                                )
+                            if review.decision == "revise" and can_revise:
+                                feedback_text = (review.text or "").strip()
+                                revision_history.append({
+                                    "round": revisions_used + 1,
+                                    "root_task_id": node.id,
+                                    "feedback": feedback_text,
+                                    "summary": (task.get("result") or {}).get("summary"),
+                                })
+                                revisions_used += 1
+                                parent_prev = node.id
+                                current_goal = (
+                                    f"{goal}\n\n"
+                                    f"## Mandatory Human Review Revision (round {revisions_used})\n"
+                                    "The human reviewer returned your previous delivery for revision. "
+                                    "Preserve verified deliverables that remain valid and address "
+                                    "every requirement or defect in the reviewer feedback below:\n"
+                                    f"{feedback_text}"
+                                )
+                                continue
+                            task["quality_status"] = (
+                                "human_accepted" if review.decision == "approve" else "human_rejected"
+                            )
+                            task["human_quality_response"] = review.model_dump(mode="json")
+                            task["verified_goal_success"] = (
+                                review.decision == "approve"
+                                and task["root_machine_accepted"] is not False
+                            )
+                            task["quality_method"] = "actual_human_review"
+                            if index == len(scenario.tasks):
+                                entry["through_review_elapsed_s"] = round(
+                                    monotonic() - scenario_began, 6
+                                )
+                        break
                     task["total_to_review_s"] = round(monotonic() - began, 6)
                     task["llm"] = llm.summary()["by_phase"].get(phase, {})
                     task["human"] = human.summary()["by_phase"].get(phase, {})
