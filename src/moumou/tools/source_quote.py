@@ -56,19 +56,34 @@ def _unavailable(reason, *, rejected=False):
     }, ok=False, error="source quote unavailable: " + reason)
 
 
+_MAX_BATCH_ITEMS = 12
+
+
 class VerifySourceQuoteTool:
     name = "verify_source_quote"
     description = (
-        "Check a literal quote in an exact previously saved source metadata_sha256; "
-        "no fetch/search or latest-version fallback. Lexical presence is not truth or approval."
+        "Check one literal quote or a batch of up to 12 quotes (via checks=[...]) in exact "
+        "previously saved source metadata_sha256 versions; no fetch/search or latest-version "
+        "fallback. Lexical presence is not truth or approval."
     )
     action_class = "fs_read"
     timeout_s = 10.0
-    params_schema = {"type": "object", "additionalProperties": False, "properties": {
+    _item_properties = {
         "metadata_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "quote": {"type": "string", "minLength": 1, "maxLength": _MAX_QUOTE_CHARS},
         "mode": {"type": "string", "enum": ["exact", "collapse_whitespace"], "default": "exact"},
-    }, "required": ["metadata_sha256", "quote"]}
+    }
+    params_schema = {"type": "object", "additionalProperties": False, "properties": {
+        **_item_properties,
+        "checks": {
+            "type": "array", "minItems": 1, "maxItems": _MAX_BATCH_ITEMS,
+            "items": {
+                "type": "object", "additionalProperties": False,
+                "properties": _item_properties,
+                "required": ["metadata_sha256", "quote"],
+            },
+        },
+    }}
 
     def __init__(self, store, *, workspaces=None):
         # Only the trusted operator supplies actual workspace-provider paths.
@@ -89,6 +104,34 @@ class VerifySourceQuoteTool:
         self._workspaces = paths
 
     async def run(self, args, ctx):
+        if isinstance(args, dict) and "checks" in args:
+            checks = args["checks"]
+            if (set(args) != {"checks"} or not isinstance(checks, list)
+                    or not 1 <= len(checks) <= _MAX_BATCH_ITEMS):
+                return _unavailable("invalid_arguments", rejected=True)
+            doc_cache: dict[str, tuple[dict, str] | None] = {}
+            results = []
+            for item in checks:
+                res = self._check_one(item, ctx, doc_cache=doc_cache)
+                data = json.loads(res.stdout)
+                entry = {
+                    k: data[k] for k in ("status", "lexical_match", "reason", "coordinates")
+                    if k in data
+                }
+                if "source" in data:
+                    entry["metadata_sha256"] = data["source"].get("metadata_sha256")
+                if data.get("evidence_excerpt"):
+                    entry["evidence_excerpt"] = data["evidence_excerpt"]["text"][:160]
+                results.append(entry)
+            ok = all(item.get("lexical_match") is True for item in results)
+            return _reply(
+                {"checks": results, "limitation": _LIMITATION},
+                ok=ok,
+                error=None if ok else "Inspect individual source quote check results.",
+            )
+        return self._check_one(args, ctx)
+
+    def _check_one(self, args, ctx, *, doc_cache: dict | None = None):
         try:
             if not isinstance(args, dict) or set(args) - {"metadata_sha256", "quote", "mode"}:
                 return _unavailable("invalid_arguments", rejected=True)
@@ -111,7 +154,12 @@ class VerifySourceQuoteTool:
         try:
             # This API validates canonical metadata, version index, and BOTH raw/text blobs.
             # It never consults document_cache, fetches a URL, or fabricates lost legacy data.
-            saved = self.store.document_version(key)
+            if doc_cache is not None and key in doc_cache:
+                saved = doc_cache[key]
+            else:
+                saved = self.store.document_version(key)
+                if doc_cache is not None:
+                    doc_cache[key] = saved
             if saved is None:
                 return _unavailable("exact_version_not_retained_in_bound_store")
             metadata, text = saved

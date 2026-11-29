@@ -44,6 +44,7 @@ from moumou.orchestrator.delegation import Delegation, DelegationError
 from moumou.orchestrator.worker import HandoffError
 from moumou.prompts import FRAMEWORK_RULES
 from moumou.sandbox.local import LocalJail
+from moumou.sandbox.workspace import runtime_environment_summary
 
 _TEAM_ATTR = "_evaluation_team"
 _HISTORY_FILE = ".evaluation/prior-dialogue.txt"
@@ -532,6 +533,7 @@ class TeamContextBuilder(ContextBuilder):
             "\n## Execution environment (runtime facts)\n"
             f"Platform: {platform.system()} ({sys.platform}, os.name={os.name}).\n"
             f"Active Python executable: {sys.executable}\n"
+            f"{runtime_environment_summary()}\n"
             f"The shell tool uses this command interpreter: {command_shell}.\n"
             "The shell tool accepts a command string. Prefer run_python for Python code "
             "or files; inside Python use subprocess argument lists and sys.executable. "
@@ -557,14 +559,11 @@ class TeamContextBuilder(ContextBuilder):
         system += getattr(self, "search_budget_notice", "")
         if self.minimum_specialists:
             system += (
-                "Before submit_result, call check_delivery with the same files and "
-                "acceptance_files. Put scripts and fixtures used only by the assigned checks "
-                "in acceptance_files. Declare actual deliverables in files. Correct any "
-                "reported declaration issue on this task and submit again. Once mandatory "
-                "edits are complete, call check_delivery with freeze_candidate=true and "
-                "open_required_items=[]. Use its hashes for final checks and submit promptly. "
-                "Group evidence checks and required edits. Reuse same-version results and "
-                "draft release notes in one pass from the publication and QA evidence.\n"
+                "Declare actual deliverables in submit_result.files and check-only scripts or "
+                "fixtures in acceptance_files. submit_result runs full delivery preflight "
+                "automatically; use check_delivery only when you want an early dry-run or to "
+                "freeze candidate hashes explicitly. Group evidence checks and edits in batches "
+                "and submit promptly once requirements and checks pass.\n"
             )
         if role.name == self.scenario.leader:
             system += (
@@ -695,14 +694,12 @@ class TeamContextBuilder(ContextBuilder):
             )
         if self.source_quote_available:
             system += (
-                "\nFor a literal citation check, use verify_source_quote with metadata_sha256 "
-                "from the actual saved page read and the quote. It checks only that exact "
-                "retained version, without fetching or searching. Default exact mode preserves "
-                "every code point; collapse_whitespace changes whitespace only. A lexical match "
-                "does not verify truth, attribution, dates/metrics, completeness or human "
-                "acceptance. A missing/corrupt version is unknown, not a negative fact. "
-                "Do not compare two model-pasted literals in run_python and call that source "
-                "verification. Read the surrounding actual source for meaning and scope.\n"
+                "\nFor literal citation checks, batch up to 12 quotes per call with "
+                "verify_source_quote(checks=[...]) using metadata_sha256 from saved page reads "
+                "(no fetch/search). Default exact mode preserves every code point; "
+                "collapse_whitespace normalizes whitespace only. Do not compare two model-pasted "
+                "literals in run_python and call that source verification. Lexical matches are "
+                "not factual truth or approval; read surrounding context for scope.\n"
             )
         if self.artifact_quote_available:
             system += (
@@ -839,9 +836,13 @@ def configure_team(engine, scenario: Scenario, previous_dialogue_path=None, *,
         install_input_schema(engine)
         input_policy = DeclaredInputs(engine.repo, workspace.paths, project, conversation,
                                       engine.trace, engine.runner._read_published_file)
-    tools = sorted(engine.tools.names())
+    all_tools = sorted(engine.tools.names())
     for role in scenario.roles:
-        engine.roles.create(role.model_copy(update={"project_id": project, "tools": tools}))
+        if role.name == scenario.leader:
+            role_tools = [t for t in all_tools if t != "report_blocked"]
+        else:
+            role_tools = [t for t in all_tools if t != "submit_plan"]
+        engine.roles.create(role.model_copy(update={"project_id": project, "tools": role_tools}))
     engine.roles.max_roles = 4
     engine.settings.role_review_enabled = False
     context = TeamContextBuilder(

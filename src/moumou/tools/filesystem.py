@@ -1,6 +1,7 @@
 """Workspace-scoped UTF-8 file tools."""
 
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -61,12 +62,19 @@ class ReadFileTool(FileTool):
                     "UTF-8 character. Returned next_offset is the continuation cursor."
                 ),
             },
+            "include_stats": {
+                "type": "boolean",
+                "description": "When true, include lines/words/chars/sha256 in stderr JSON.",
+            },
         },
         ["path"],
     )
 
     def execute(self, args, jail):
         paged = "offset" in args or "limit" in args
+        include_stats = args.get("include_stats", False)
+        if not isinstance(include_stats, bool):
+            raise ValueError("include_stats must be a boolean")
         if paged:
             offset, limit = args.get("offset", 0), args.get("limit", MAX_OUTPUT)
             if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
@@ -77,11 +85,18 @@ class ReadFileTool(FileTool):
         path = self.path(args, jail)
         if not path.is_file():
             raise ValueError(f"no such file: {args.get('path')}")
+        stats = _text_stats(path) if include_stats else None
         with path.open("rb") as stream:
             if paged:
-                return self._read_page(stream, offset, limit)
+                result = self._read_page(stream, offset, limit)
+                if stats is not None:
+                    meta = json.loads(result.stderr)
+                    meta.update(stats)
+                    result.stderr = json.dumps(meta, sort_keys=True)
+                return result
             text, truncated = clip_bytes(stream.read(MAX_OUTPUT + 1))
-        return ToolResult(ok=True, stdout=text, truncated=truncated)
+        stderr = json.dumps(stats, sort_keys=True) if stats is not None else ""
+        return ToolResult(ok=True, stdout=text, stderr=stderr, truncated=truncated)
 
     @staticmethod
     def _read_page(stream, offset, limit):
@@ -119,6 +134,18 @@ class ReadFileTool(FileTool):
         )
 
 
+def _text_stats(path: Path) -> dict:
+    raw = path.read_bytes()
+    text = raw.decode("utf-8", errors="replace")
+    return {
+        "bytes": len(raw),
+        "chars": len(text),
+        "lines": text.count("\n") + (1 if text and not text.endswith("\n") else 0),
+        "words": len(text.split()),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
 class WriteFileTool(FileTool):
     name = "write_file"
     description = "Create, overwrite or append a UTF-8 file in the workspace."
@@ -143,7 +170,13 @@ class WriteFileTool(FileTool):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a" if mode == "append" else "w", encoding="utf-8", newline="") as stream:
             stream.write(content)
-        return ToolResult(ok=True, artifacts=[jail.relative(path)], stdout="file written")
+        stats = _text_stats(path)
+        summary = (
+            f"wrote {stats['bytes']} bytes "
+            f"(lines={stats['lines']}, words={stats['words']}, chars={stats['chars']}, "
+            f"sha256={stats['sha256']})"
+        )
+        return ToolResult(ok=True, artifacts=[jail.relative(path)], stdout=summary)
 
 
 def _walk(jail, path):
@@ -334,26 +367,68 @@ class DeleteFileTool(FileTool):
         return ToolResult(ok=True, artifacts=artifacts, stdout="deleted")
 
 
+_MAX_PATCH_EDITS = 32
+
+
 class ApplyPatchTool(FileTool):
     name = "apply_patch"
-    description = "Replace exactly one occurrence of old text in a UTF-8 file."
+    description = (
+        "Replace unique occurrences in a UTF-8 file. Pass either {path, old, new} "
+        "for one edit or {path, edits: [{old, new}, ...]} to apply up to 32 edits atomically."
+    )
     action_class = "fs_write"
-    params_schema = _schema({"path": PATH, "old": TEXT, "new": TEXT}, ["path", "old", "new"])
+    params_schema = _schema(
+        {
+            "path": PATH,
+            "old": TEXT,
+            "new": TEXT,
+            "edits": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": _MAX_PATCH_EDITS,
+                "items": {
+                    "type": "object",
+                    "properties": {"old": TEXT, "new": TEXT},
+                    "required": ["old", "new"],
+                },
+            },
+        },
+        ["path"],
+    )
 
     def execute(self, args, jail):
         path = self.path(args, jail, mutable=True)
-        old, new = args.get("old"), args.get("new")
-        if not isinstance(old, str) or not old or not isinstance(new, str):
-            raise ValueError("old must be non-empty text and new must be text")
+        if "edits" in args:
+            if "old" in args or "new" in args:
+                raise ValueError("pass either edits or old/new, not both")
+            edits = args["edits"]
+            if (not isinstance(edits, list) or not 1 <= len(edits) <= _MAX_PATCH_EDITS
+                    or any(not isinstance(e, dict) for e in edits)):
+                raise ValueError(f"edits must be a list of 1..{_MAX_PATCH_EDITS} {{old, new}} objects")
+            pairs = [(e.get("old"), e.get("new")) for e in edits]
+        else:
+            pairs = [(args.get("old"), args.get("new"))]
+        for index, (old, new) in enumerate(pairs, 1):
+            if not isinstance(old, str) or not old or not isinstance(new, str):
+                raise ValueError(f"edit {index}: old must be non-empty text and new must be text")
         if path.stat().st_size > 1024 * 1024:
             raise ValueError("patch input exceeds 1 MiB")
         with path.open(encoding="utf-8", newline="") as stream:
             text = stream.read()
-        if text.count(old) != 1:
-            raise ValueError("old text must match exactly once")
+        updated = text
+        for index, (old, new) in enumerate(pairs, 1):
+            if updated.count(old) != 1:
+                raise ValueError(f"edit {index}: old text must match exactly once")
+            updated = updated.replace(old, new, 1)
         with path.open("w", encoding="utf-8", newline="") as stream:
-            stream.write(text.replace(old, new, 1))
-        return ToolResult(ok=True, artifacts=[jail.relative(path)], stdout="patched")
+            stream.write(updated)
+        stats = _text_stats(path)
+        summary = (
+            f"patched {len(pairs)} edit(s) "
+            f"(lines={stats['lines']}, words={stats['words']}, chars={stats['chars']}, "
+            f"sha256={stats['sha256']})"
+        )
+        return ToolResult(ok=True, artifacts=[jail.relative(path)], stdout=summary)
 
 
 class CheckDeliveryTool(FileTool):

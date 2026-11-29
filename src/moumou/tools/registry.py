@@ -6,6 +6,8 @@ produces the function-calling schemas handed to the model.
 
 from __future__ import annotations
 
+import copy
+
 from moumou.contracts import Tool
 
 
@@ -35,11 +37,13 @@ def flatten_schema(schema: dict) -> dict:
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
+        self._spec_cache: dict[str, dict] = {}
 
     def register(self, tool: Tool) -> None:
         if tool.name in self._tools:
             raise ValueError(f"duplicate tool name: {tool.name}")
         self._tools[tool.name] = tool
+        self._spec_cache.pop(tool.name, None)
 
     def register_all(self, *tools: Tool) -> None:
         for t in tools:
@@ -54,10 +58,11 @@ class ToolRegistry:
     def names(self) -> set[str]:
         return set(self._tools)
 
-    def tool_specs(self) -> list[dict]:
-        """OpenAI-compatible function definitions."""
-        return [
-            {
+    def _spec_for(self, name: str) -> dict:
+        cached = self._spec_cache.get(name)
+        if cached is None:
+            t = self._tools[name]
+            cached = {
                 "type": "function",
                 "function": {
                     "name": t.name,
@@ -65,10 +70,14 @@ class ToolRegistry:
                     "parameters": flatten_schema(t.params_schema),
                 },
             }
-            for t in self._tools.values()
-        ]
+            self._spec_cache[name] = cached
+        return copy.deepcopy(cached)
+
+    def tool_specs(self) -> list[dict]:
+        """OpenAI-compatible function definitions."""
+        return [self._spec_for(name) for name in self._tools]
 
     def subset(self, names: list[str]) -> list[dict]:
         """Schemas restricted to the tools a given role is allowed to use."""
         allowed = set(names)
-        return [s for s in self.tool_specs() if s["function"]["name"] in allowed]
+        return [self._spec_for(name) for name in self._tools if name in allowed]

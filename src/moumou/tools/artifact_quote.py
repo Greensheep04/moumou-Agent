@@ -222,9 +222,12 @@ class VerifyArtifactQuoteTool:
                            or not _HASH.fullmatch(item["expected_artifact_sha256"])
                            for item in checks)):
                 return ToolResult(ok=False, error="Each batch item requires an artifact SHA256.")
+            # Cache file snapshots per unique relative path across the batch, then verify stability
+            # once per file instead of reading up to 4x per individual slice.
+            file_cache: dict[Path, tuple[bytes, tuple, str]] = {}
             results = []
             for item in checks:
-                checked = await self._check(item, ctx)
+                checked = await self._check(item, ctx, file_cache=file_cache)
                 receipt = json.loads(checked.stdout)
                 results.append({key: receipt[key] for key in
                                 ("check_id", "status", "lexical_match", "reason")
@@ -234,7 +237,7 @@ class VerifyArtifactQuoteTool:
                               error=None if ok else "Inspect individual quotation check results.")
         return await self._check(args, ctx)
 
-    async def _check(self, args, ctx):
+    async def _check(self, args, ctx, *, file_cache: dict | None = None):
         artifact = None
         try:
             allowed = {"metadata_sha256", "path", "start", "end", "mode",
@@ -257,14 +260,20 @@ class VerifyArtifactQuoteTool:
                     or _canonical(ctx.workspace) not in self._workspaces):
                 raise _Rejected("outside_bound_workspace_scope")
             root = Path(ctx.workspace).absolute()
-            raw, identity = await asyncio.to_thread(_snapshot, root, relative)
-            text = raw.decode("utf-8")
+            if file_cache is not None and relative in file_cache:
+                raw, identity, text, file_sha = file_cache[relative]
+            else:
+                raw, identity = await asyncio.to_thread(_snapshot, root, relative)
+                text = raw.decode("utf-8")
+                file_sha = digest(raw)
+                if file_cache is not None:
+                    file_cache[relative] = (raw, identity, text, file_sha)
             if end > len(text):
                 raise _Rejected("artifact_span_out_of_bounds")
             quote = text[start:end]
             if not quote.strip() or len(quote.encode("utf-8")) > _MAX_QUOTE_BYTES:
                 raise _Rejected("invalid_artifact_span")
-            artifact = {"path": relative.as_posix(), "sha256": digest(raw), "bytes": len(raw),
+            artifact = {"path": relative.as_posix(), "sha256": file_sha, "bytes": len(raw),
                         "characters": len(text), "quote_sha256": digest(quote.encode("utf-8")),
                         "span": {"space": "UTF-8 decoded artifact", "unit": "Unicode code points",
                                  "interval": "zero-based [start,end)", "start": start, "end": end,
@@ -276,9 +285,14 @@ class VerifyArtifactQuoteTool:
             source_result = await self._source.run(
                 {"metadata_sha256": key, "quote": quote, "mode": mode}, ctx,
             )
-            checked_raw, checked_identity = await asyncio.to_thread(_snapshot, root, relative)
-            if checked_raw != raw or checked_identity != identity:
-                raise _Changed("artifact_changed_during_verification")
+            if file_cache is None:
+                checked_raw, checked_identity = await asyncio.to_thread(_snapshot, root, relative)
+                if checked_raw != raw or checked_identity != identity:
+                    raise _Changed("artifact_changed_during_verification")
+            else:
+                target = _canonical(root / relative)
+                if _state(target.stat()) != identity[0]:
+                    raise _Changed("artifact_changed_during_verification")
             artifact["stable_at_checks"] = True
             source = json.loads(source_result.stdout)
             # Never journal artifact/source prose. Keep hashes, coordinates and source identity.

@@ -1,0 +1,160 @@
+# Moumou Agent 提速改造复测操作手册（交接执行版）
+
+> **适用对象**：负责监督 Mid Test 三场景复测与 Browser UI 试跑的辅助助手 / 操作者。
+> **代码分支**：`integrate/browser-ui-baseline`（基于主干保留完整 `tests/`，已安全合入 `codex/browser-ui@a998108` 与全部 P0 + P1 提速优化；**待本次复测验收通过后再合回 `main`**）。
+> **线下回归状态**：1,831 项离线单元测试全部通过（0 failed）。
+
+---
+
+## 一、本轮改动摘要（与旧基准的核心差异）
+
+| 优化项 | 改动内容 | 预期改善 |
+|---|---|---|
+| **P0-1 思考分级 + `reasoning_content`** | 官方 `deepseek` Profile 默认 `reasoning_effort="low"`（原为服务默认 `high`），保留同轮工具链 `reasoning_content`；支持环境变量 `MOUMOU_DEEPSEEK_REASONING_EFFORT=none\|low\|high\|max` 及浏览器 UI 下拉框随时切换 | 隐藏推理 token 占比从 45%–55% 大幅下降 |
+| **P0-2 SSE 流式 + 90s/30s 分段超时** | 官方 DeepSeek 端点默认启用 SSE 流式接收，单次超时从 300s 降至 90s（空闲断流 30s 触发重试） | 根治 300s 单次挂流零重试杀节点故障 |
+| **P0-3 轮内并发 + 解除读源全局锁** | 单轮多个只读/网络工具用 `asyncio.gather` 并发执行；`read_source` 改为按 URL 去重不再全局排队；`web_search` 复用连接池 | 搜索/读源/核验等待大幅缩短 |
+| **P0-4 运行环境事实注入** | 自动探测并向模型声明当前环境是否具备 `pip` 及已预装 `pytest`；修正 `requests_package_install` 检测 | 杜绝场景一反复试装 Flask 触发 6 次审批（曾耗 4.2 分钟） |
+| **P0-5 Browser UI 对齐与修复** | 浏览器界面新增“思考强度”选择器；`web/worker.py` 开启 `background_reflection` 与 `execution_progress`；修复 `manual` 模式下 `fs_delete` 免审漏洞；终态 SSE 自动停轮询 | 消除浏览器模式同步反思卡顿与后台空转 |
+| **工具轻指纹** | `tools/execution.py` 改为 stat 轻指纹并跳过 `__pycache__`/`.pytest_cache`/`.evaluation` | 消除每次 `shell`/`run_python` 双次全工作区 SHA-256 |
+| **P1-1~4 工具瘦身 + 批量操作 + 提示词收敛** | 剔除 `echo`/`submit_revision`、按角色裁剪 `submit_plan`/`report_blocked`；`write_file`/`apply_patch` 返回字数与 SHA-256；`apply_patch` 支持 `edits` 批量原子编辑；`verify_source_quote` 支持 12 条批量；`verify_artifact_quote` 批量只读文件一次；精简规则墙、强化并行 DAG 与 Lead 快捷收尾、减少预算消息刷屏 | 单场景 LLM 调用从 351–411 次压向 100–180 次；并行度由 ~1.12x 提升 |
+
+---
+
+## 二、历史慢跑对照基准（旧版官方 `deepseek-flash`）
+
+| 场景 | 旧墙钟总耗时 | 旧纯执行时间 | 旧 LLM 调用次数 | 旧隐藏推理占比 | 旧有效并行度 | 旧缓存命中率 |
+|---|---:|---:|---:|---:|---:|---:|
+| 场景一（软件 2 题） | 34.6 min (2,076s) | 25.8 min (1,547s) | 387 | 45.2% | 1.12x | 96.70% |
+| 场景二（新闻 2 题） | 30.5 min (1,832s) | 26.9 min (1,611s) | 411 | 54.7% | 1.11x | 96.09% |
+| 场景三（基金 2 题） | 20.5 min (1,231s) | 18.1 min (1,086s) | 351 | 47.3% | 1.63x | 96.08% |
+
+**本次复测验收目标（建议合并 `main` 的底线）**：
+1. 正确率不降：**6/6 根任务 `DONE`、机器验收 `true`、人工/独立质量复核通过**；
+2. 速度显著提升：单场景纯执行时间目标压至 **8–14 分钟**（较旧基准缩短 **40%–65%**），单场景 LLM 调用量明显下降；
+3. 稳定性与成本健康：**0 次 300s 挂死、0 次无 `pip` 安装审批重试、前缀缓存命中率保持 ≥90%**。
+
+---
+
+## 三、三场景复测执行步骤（同版本冻结源码）
+
+> **前置检查**：确保工作目录在主仓库根目录 `/Users/greensheep/Project/project-all/project-5202`，分支为 `integrate/browser-ui-baseline`，`.env` 中已配置 `DEEPSEEK_API_KEY_OFFICIAL` 与 `SERPAPI_API_KEY`。
+
+### 3.1 确认分支与源码指纹
+
+```zsh
+cd /Users/greensheep/Project/project-all/project-5202
+git branch --show-current
+git rev-parse --short HEAD
+PYTHONPATH=src .venv/bin/python -c \
+  'from moumou.eval.artifacts import _code_version; print(_code_version()["source_sha256"])'
+```
+
+### 3.2 逐场景运行命令（先加 `--plan` 干跑 2 秒确认配置，无误后去掉 `--plan` 正式跑）
+
+> 下面以 `SCENARIO=scenario_1` 为例；跑完后把 `SCENARIO` 改为 `scenario_2`、`scenario_3` 依次执行。
+> 如需对照极限速度档位，可在环境变量里额外加 `MOUMOU_DEEPSEEK_REASONING_EFFORT=none`（默认不传即为 `low`）。
+
+```zsh
+set -o pipefail
+SCENARIO="scenario_1"   # 依次替换: scenario_1 / scenario_2 / scenario_3
+TAG="$(TZ=Asia/Hong_Kong date +%Y%m%d-%H%M%S)"
+OUT_DIR="runs/retest-speedup/${SCENARIO}-${TAG}"
+mkdir -p "${OUT_DIR}/tmp"
+
+# 第 1 步：无 API 调用干跑预检（检查模型、reasoning_effort=low、timeout=90s、审批模式）
+PATH="$PWD/.venv/bin:$PATH" PYTHONPATH=src TMPDIR="$PWD/${OUT_DIR}/tmp" \
+  MOUMOU_SEARCH_PROVIDER=serpapi \
+  .venv/bin/python -u -m moumou --tasks eval/tasks --scenario "${SCENARIO}" \
+  --llm-profile deepseek --human files --quality-review human \
+  --require-declared-inputs --execution-progress --approval-mode auto \
+  --search-requests 160 --task-timeout 300 --scenario-timeout 1800 \
+  --max-steps 240 --max-tokens 24000000 --opening-context-tokens 16000 \
+  --compact-trigger-tokens 600000 --compact-target-tokens 400000 \
+  --max-request-tokens 610000 --max-tool-result-chars 8192 \
+  --out "${OUT_DIR}/run" --plan | tee "${OUT_DIR}/preview.json"
+
+# 第 2 步：确认 preview.json 无误后，去掉 --plan 正式运行
+PATH="$PWD/.venv/bin:$PATH" PYTHONPATH=src TMPDIR="$PWD/${OUT_DIR}/tmp" \
+  MOUMOU_SEARCH_PROVIDER=serpapi \
+  .venv/bin/python -u -m moumou --tasks eval/tasks --scenario "${SCENARIO}" \
+  --llm-profile deepseek --human files --quality-review human \
+  --require-declared-inputs --execution-progress --approval-mode auto \
+  --search-requests 160 --task-timeout 300 --scenario-timeout 1800 \
+  --max-steps 240 --max-tokens 24000000 --opening-context-tokens 16000 \
+  --compact-trigger-tokens 600000 --compact-target-tokens 400000 \
+  --max-request-tokens 610000 --max-tool-result-chars 8192 \
+  --out "${OUT_DIR}/run"
+```
+
+### 3.3 盯盘观察规范
+
+- 每 **90–120 秒**检查一次 `${OUT_DIR}/run/active.json`、`${OUT_DIR}/run/${SCENARIO}/human/pending/` 和 `trace.jsonl` 尾部：
+  - 发现待澄清问题或最终人工审阅请求时，及时按正常需求/真实质量判断应答；
+  - 重点留意场景一是否**零次**触发 `pip install` 审批；
+  - 若同一节点连续 2 次观察（>180s）无新事件，检查最后一条 `llm_request_started` 与网络状态，确认 30s 空闲超时重试是否正常触发。
+
+---
+
+## 四、Browser UI 专项快速验收清单（5 分钟小任务即可）
+
+> 注：若主工作树 `.venv` 尚未安装 `fastapi`/`uvicorn`，先确保在带 `[web]` 依赖的 Python 环境中启动：
+> `PYTHONPATH=src <python-with-web> -m moumou.web --port 8765 --approval-mode auto`
+
+1. 打开 `http://127.0.0.1:8765`，确认底部输入框旁出现 **「思考强度」下拉框**（默认 `轻度（推荐）`，可选 `关闭（极速）` / `深度` / `最强`），刷新页面后所选项仍保留；
+2. 用 `轻度（推荐）` 提交一个简短小任务（例如要求用标准库写一个小工具并附带 README），核对：
+   - 生成的 `runs/web/<id>/test.json` 中记录 `"reasoning_effort": "low"`；
+   - 实时进度正常刷新、待审阅卡片可批准；
+   - 运行进入终态后，浏览器开发者工具 Network 中 `/events` SSE 连接自动关闭，**不再持续报错重连或每 0.65s 后台刷盘**；
+3. 用 `--approval-mode manual` 启动一次验证：让 Agent 删除工作区临时文件时，**必须弹出人工审批**（不再被静默自动放行）。
+
+---
+
+## 五、复测完成后的指标统计命令与汇报模板
+
+每跑完一个场景，直接运行下面这段只读统计命令，即可输出与旧基准完全同口径的对比数据：
+
+```zsh
+PYTHONPATH=src .venv/bin/python -c '
+import json, sys
+from pathlib import Path
+from datetime import datetime
+
+run_dir = Path(sys.argv[1])   # 例: runs/retest-speedup/scenario_1-xxx/run/scenario_1
+spans = [json.loads(l) for l in (run_dir / "trace.jsonl").open() if l.strip()]
+def ts(s): return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+def union(iv):
+    iv = sorted((a, b) for a, b in iv if b > a)
+    m = []
+    for a, b in iv:
+        if m and a <= m[-1][1]: m[-1] = (m[-1][0], max(m[-1][1], b))
+        else: m.append((a, b))
+    return sum(b - a for a, b in m)
+
+llm = [(ts(s["t0"]), ts(s["t1"])) for s in spans if s["kind"] == "llm"]
+exc = [(ts(s["t0"]), ts(s["t1"])) for s in spans if s["kind"] == "task" and s["name"] == "execution"]
+t0, t1 = min(ts(s["t0"]) for s in spans), max(ts(s["t1"]) for s in spans)
+
+calls = out_tok = in_tok = hit_tok = vis_c = reason_c = single_tc = 0
+for line in (run_dir / "dialogue.jsonl").open():
+    d = json.loads(line)
+    if d.get("event") == "llm_response":
+        r = d["response"]
+        calls += 1
+        out_tok += r.get("tokens_out") or 0
+        in_tok += r.get("tokens_in") or 0
+        hit_tok += r.get("cache_hit_tokens") or 0
+        reason_c += len(r.get("reasoning_content") or "")
+        tcs = r.get("tool_calls") or []
+        if len(tcs) == 1: single_tc += 1
+        vis_c += len(r.get("content") or "") + len(json.dumps(tcs, ensure_ascii=False))
+
+print(f"Wall clock:         {(t1-t0)/60:.2f} min ({t1-t0:.1f}s)")
+print(f"LLM calls:          {calls} (1-tool-only: {single_tc}/{calls} = {single_tc/max(calls,1)*100:.1f}%)")
+print(f"LLM sum / union:    {sum(b-a for a,b in llm):.1f}s / {union(llm):.1f}s ({sum(b-a for a,b in llm)/max(union(llm),1):.2f}x)")
+print(f"Exec sum / union:   {sum(b-a for a,b in exc):.1f}s / {union(exc):.1f}s ({sum(b-a for a,b in exc)/max(union(exc),1):.2f}x)")
+print(f"Tokens in / hit:    {in_tok:,} / {hit_tok:,} (hit_rate={hit_tok/max(in_tok,1)*100:.2f}%)")
+print(f"Tokens out:         {out_tok:,} (vis_chars={vis_c:,}, reason_chars={reason_c:,})")
+' "${OUT_DIR}/run/${SCENARIO}"
+```
+
+复测完成后，把三场景的上述输出连同 `test.json` 中的 `execution_elapsed_s`、`human_wait_s`、以及质量复核结论反馈给用户即可决定是否将 `integrate/browser-ui-baseline` 合并进 `main`。

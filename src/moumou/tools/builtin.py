@@ -169,7 +169,6 @@ class ReportBlockedTool:
 
 def default_tools() -> list:
     return [
-        EchoTool(),
         GitTool(),
         GitPushTool(),
         WebSearchTool(),
@@ -184,7 +183,6 @@ def default_tools() -> list:
         RunPythonTool(),
         AskHumanTool(),
         SubmitResultTool(),
-        SubmitRevisionTool(),
         SubmitPlanTool(),
         ReportBlockedTool(),
     ]

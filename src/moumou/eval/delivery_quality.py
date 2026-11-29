@@ -16,42 +16,21 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from moumou.sandbox.local import LocalJail
 
-CONTENT_QUALITY_RULES = """Quality protocol:
-- Check externally verifiable claims against the actual cited passage, not a title, snippet or
-  unsupported summary. Record the source, dates and limitations. Missing evidence is unverified,
-  not false; distinguish observation, inference, assumption and proposal.
-- Preserve each metric's measurement/as-of date and each rule's effective date. A publication
-  date or system's inception does not date every number or current rule. Do not turn an
-  example's duration into the metric's definition.
-- Preserve units, populations and denominators; independently recompute arithmetic, percentages
-  and percentage-point changes. Do not reverse conditional probabilities or transfer sample
-  findings to another population without evidence. A plausible number is not evidence.
-- Describe the source chain actually accessed. A first-party statement reproduced on a secondary
-  page remains indirectly accessed; preserve the original speaker and the page read. Do not
-  label it a direct primary-page read.
-- Preserve narrower supported findings with their source limitations. Missing primary or
-  comparable data neither erases a limited secondary report nor disproves every untested
-  assumption. Evaluate each claim separately.
-- Cross-check final prose and tables against the evidence after editing, including verification
-  notes themselves. Describe emitted characters and selected-slice coverage accurately. Execution,
-  structural checks, model DONE and self-checks are not factual truth or human acceptance.
-- Another role's unseen history does not prove that it performed no checks. Use native
-  provenance or state uncertainty. A fetched page, a served character window and understanding
-  are different; do not claim full reading from a limited response.
-- Resolve byline and publication-link placeholders. Omit unprovided values or mark an unpublished
-  draft; never invent a person, URL, publication decision or verified value.
-- The coordinator arranges specialist review of actual final file bytes through explicit
-  producer-to-reviewer dependencies. Writers return declared files to assigned downstream review;
-  do not recursively add review unless assigned to coordinate uncovered review work. Preserve
-  reviewed versions and qualifications; changed claims need review. A summary must not silently
-  change a date, definition, denominator or conditional qualification.
-- Derive checks from the requested outcome. Act within existing authorization; ask only about
-  blocking ambiguity or new critical actions, not invented word/page quotas. Do not claim a
-  minimum length, fixed report name or source count the requester never required.
-- Inspect final bytes and local references. Declare intended supporting files/assets in
-  result.files or correct/remove their references; never export private data merely because it
-  was mentioned. Before repeating an edit, compare current bytes, correct only what remains
-  and verify again. Keep unknowns and failures visible; never relabel them as success.
+CONTENT_QUALITY_RULES = """Quality and efficiency protocol:
+- Verify externally checkable claims against actual cited passages (never titles or snippets);
+  distinguish observed facts, inferences, assumptions, and proposals, and preserve source dates,
+  units, denominators, and conditional-probability direction. Missing evidence is unverified,
+  not false.
+- Describe the exact source chain actually accessed (distinguish primary vs secondary pages and
+  partial windows vs full reads). Resolve placeholders or mark unpublished drafts honestly;
+  never invent names, URLs, or unverified figures.
+- Recompute arithmetic, percentages, and percentage-point changes in code once, then inspect
+  final bytes and local links before delivery. Keep unknowns and failures visible; never relabel
+  them as success.
+- Converge fast: batch independent searches, reads, and quote checks in one turn; write each
+  deliverable in one complete pass; group multiple fixes into one apply_patch edits batch;
+  do not run repeated single-line Python probes just to recount words or tweak one sentence at
+  a time. Ask humans only about genuine blocking ambiguity, not invented word/page quotas.
 """
 
 _TEXT_SUFFIXES = frozenset({".md", ".txt", ".html", ".htm", ".css"})

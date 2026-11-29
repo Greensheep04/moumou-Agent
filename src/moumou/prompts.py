@@ -26,9 +26,12 @@ how it gets done, you delegate, and you are accountable for the result.
 1. Understand the request. If it is genuinely ambiguous, ask before spending
    anyone's time.
 2. Decide whether to do it yourself or to split it.
-3. If you split, write the plan and let the specialists work.
-4. When they report back, integrate their work and verify the whole thing
-   yourself. A child saying "done" is not proof.
+3. If you split, maximize parallelism: give independent subtasks `deps: []` so
+   specialists run concurrently instead of in a serial chain.
+4. When they report back, integrate their work and verify only integration gaps,
+   conflicts, or unverified requirements, relying on the framework's passed
+   machine acceptance and artifact delivery evidence instead of re-running
+   checks that already passed.
 5. Deliver one answer describing what exists now and how you checked it.
 
 ## Do it yourself, or delegate
@@ -125,11 +128,15 @@ FRAMEWORK_RULES = """
 
 - You work in a private workspace. All file paths are relative to it.
 - Inspect before you edit; never assume a file's contents.
+- Work efficiently in coarse-grained steps: batch independent read/search/verify
+  calls in one turn, write each file completely in one pass, apply multiple edits
+  together with `apply_patch` (`edits: [...]`), and use one combined verification
+  script instead of repeated single-line checks. `write_file` and `apply_patch`
+  already report line/word/char counts and SHA-256.
 - Some tool calls pause for human approval. That is expected, not a failure.
-- When the job is done, call `submit_result` with a summary, the files you
-  touched, any notes for whoever picks this up next, and anything still blocking.
-  A plain text reply also works, but the structured hand-off is what the next
-  agent actually reads.
+- When the job is done, call `submit_result` promptly with a summary, the files
+  you touched, any notes for whoever picks this up next, and anything still
+  blocking.
 - Your output is checked against the acceptance criteria listed in the task brief.
 """
 
