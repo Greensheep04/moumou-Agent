@@ -88,7 +88,7 @@ async def execute(root: Path, env_file: Path, approval_mode: str) -> None:
         llm = RecordingLLM(DeepSeekClient(
             api_key=profile.api_key, model=profile.model,
             base_url=profile.base_url, timeout_s=profile.timeout_s,
-            max_retries=4 if profile.profile == "deepseek" else 2,
+            max_retries=5 if profile.profile == "deepseek" else 2,
             reasoning_effort=reasoning_effort,
             stream=(profile.profile == "deepseek"),
         ), dialogue, secrets=secrets)

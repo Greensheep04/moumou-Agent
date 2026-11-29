@@ -137,9 +137,9 @@ FRAMEWORK_RULES = """
   script instead of repeated single-line checks. `write_file` and `apply_patch`
   already report line/word/char counts and SHA-256.
 - Keep automated tests fast (no multi-second sleeps), run full test suites at most
-  once per unchanged code version, and write temporary logs (`.log`) to `/tmp` or
-  `.moumou-tmp/` — put check scripts or check-generated outputs in `acceptance_files`,
-  never in `files`.
+  once per unchanged code version, and write temporary logs (`.log`) to `.moumou-tmp/`
+  or `tempfile.gettempdir()` — put check scripts or check-generated outputs in
+  `acceptance_files`, never in `files`.
 - Some tool calls pause for human approval. That is expected, not a failure.
 - When the job is done, call `submit_result` promptly with a summary, the files
   you touched, any notes for whoever picks this up next, and anything still

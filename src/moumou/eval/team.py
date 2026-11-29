@@ -561,7 +561,7 @@ class TeamContextBuilder(ContextBuilder):
             system += (
                 "Declare actual static deliverables in submit_result.files and check-only "
                 "scripts, fixtures, or check-generated *_results.json in acceptance_files. "
-                "Write temporary server/test logs (.log) to /tmp or .moumou-tmp/ so acceptance "
+                "Write temporary server/test logs (.log) to .moumou-tmp/ or tempfile.gettempdir() so acceptance "
                 "checks never mutate declared files. submit_result runs full delivery preflight "
                 "automatically; use check_delivery only when you want an early dry-run or to "
                 "freeze candidate hashes explicitly. Group evidence checks and edits in batches, "
@@ -652,8 +652,8 @@ class TeamContextBuilder(ContextBuilder):
             system += (
                 "Write clean, modular files in complete passes, keep unit tests fast (temp or "
                 "in-memory SQLite, no multi-second sleeps), run pytest once after implementation "
-                "is complete (and once after any fix), put temporary server logs in /tmp or "
-                ".moumou-tmp/, and submit promptly once checks pass.\n"
+                "is complete (and once after any fix), put temporary server logs in .moumou-tmp/ or "
+                "tempfile.gettempdir(), and submit promptly once checks pass.\n"
             )
         if self.required_delivery_roles and role.name == "release":
             system += (
@@ -671,8 +671,8 @@ class TeamContextBuilder(ContextBuilder):
             system += (
                 "Write fast independent tests (temp/in-memory DB, no multi-second sleeps; "
                 "complete the suite in a few seconds) and run the full test suite at most once "
-                "per code version. Write temporary server/test logs (.log) to /tmp or "
-                ".moumou-tmp/ rather than workspace root, declare only static final Markdown/text "
+                "per code version. Write temporary server/test logs (.log) to .moumou-tmp/ or "
+                "tempfile.gettempdir() rather than workspace root, declare only static final Markdown/text "
                 "reports in submit_result.files, and put test scripts or check-generated "
                 "*_results.json in acceptance_files so acceptance checks never mutate declared "
                 "files. Group verified behavior, important interface parameters, and test "

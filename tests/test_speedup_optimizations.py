@@ -408,7 +408,7 @@ def test_web_ui_reasoning_selector_and_worker_alignment():
     assert "engine.background_reflection = True" in worker_src
     assert "execution_progress_enabled=True" in worker_src
     assert "stream=(profile.profile == \"deepseek\")" in worker_src
-    assert "max_retries=4 if profile.profile == \"deepseek\" else 2" in worker_src
+    assert "max_retries=5 if profile.profile == \"deepseek\" else 2" in worker_src
 
 
 # -- Retest root-cause fixes: sandbox SQLite, connect-retry reset, wall-clock wrapup --
@@ -481,7 +481,7 @@ async def test_deepseek_client_recovers_from_connect_timeouts_and_resets_http_cl
         transport=httpx.MockTransport(handler),
     )
     first_http = client._http()
-    assert first_http.timeout.connect == 5.0
+    assert first_http.timeout.connect == 10.0
     diag: list[dict] = []
     try:
         resp = await client.chat([{"role": "user", "content": "ping"}], diag=diag)
@@ -493,7 +493,7 @@ async def test_deepseek_client_recovers_from_connect_timeouts_and_resets_http_cl
     assert resp.content == "recovered"
     assert final_http is not None and final_http is not first_http
     assert [d["status"] for d in diag] == ["transport_error", "transport_error", "transport_error", 200]
-    assert sleeps == [0.5, 1.0, 2.0]
+    assert sleeps == [1.0, 2.0, 4.0]
 
 
 async def test_wall_clock_wrapup_and_submission_guard(tmp_path):
@@ -1399,3 +1399,24 @@ def test_parallel_qa_release_and_fast_test_prompt_guidance():
     assert "no multi-second sleeps" in qa_sys and "no multi-second sleeps" in dev_sys
     assert "re-running a full pytest suite" in PLANNER_PROMPT
     assert ".moumou-tmp/" in FRAMEWORK_RULES and "no multi-second sleeps" in FRAMEWORK_RULES
+
+
+@pytest.mark.skipif(not workspace_sandbox_available(), reason="macOS sandbox-exec unavailable")
+async def test_sandbox_exec_pytest_does_not_escape_to_parent_pyproject(tmp_path):
+    """Regression: pytest inside a nested acceptance root under a repo with pyproject.toml."""
+    import sys
+
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+    private_root = tmp_path / "run"
+    acc = private_root / "scenario_1" / "workspaces" / ".framework" / "dev" / "acceptance" / "abc123"
+    acc.mkdir(parents=True)
+    (acc / "test_sample.py").write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+
+    res = await run_workspace_command(
+        f'"{sys.executable}" -m pytest test_sample.py -q -p no:cacheprovider',
+        acc,
+        15.0,
+        private_root,
+    )
+    assert res.ok, f"pytest inside sandbox failed: {res.stdout}\n{res.stderr}\n{res.error}"
+    assert "1 passed" in res.stdout

@@ -134,10 +134,10 @@ class DeepSeekClient:
             self._client = httpx.AsyncClient(
                 transport=self._transport,
                 timeout=httpx.Timeout(
-                    connect=min(5.0, self.timeout_s),
+                    connect=min(10.0, self.timeout_s),
                     read=read_timeout,
                     write=min(30.0, self.timeout_s),
-                    pool=min(5.0, self.timeout_s),
+                    pool=min(10.0, self.timeout_s),
                 ),
             )
         return self._client
@@ -210,7 +210,7 @@ class DeepSeekClient:
                 if not retrying:
                     raise
                 await self._reset_http()
-                await asyncio.sleep(min(2.0, 0.5 * (2**attempt)))
+                await asyncio.sleep(min(6.0, 1.0 * (2**attempt)))
                 continue
 
             elapsed = round(time.monotonic() - started, 3)
@@ -348,7 +348,7 @@ class DeepSeekClient:
                 if not retrying:
                     raise
                 await self._reset_http()
-                await asyncio.sleep(min(2.0, 0.5 * (2**attempt)))
+                await asyncio.sleep(min(6.0, 1.0 * (2**attempt)))
                 continue
 
         raise ValueError("max_retries must allow at least one HTTP attempt")

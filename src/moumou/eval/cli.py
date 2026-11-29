@@ -813,7 +813,7 @@ async def run_suite(args, scenarios):
                     client_extra["reasoning_effort"] = settings.reasoning_effort
                 if settings.base_url.startswith("https://api.deepseek.com"):
                     client_extra["stream"] = True
-                    max_retries = 4
+                    max_retries = 5
                 delegate = DeepSeekClient(
                     api_key=settings.api_key,
                     base_url=settings.base_url,

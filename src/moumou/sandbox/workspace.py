@@ -76,6 +76,19 @@ async def run_workspace_command(
     env.update(dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(scratch)))
     env["PIP_CACHE_DIR"] = str(scratch / "pip-cache")
     env["PYTHONNOUSERSITE"] = "1"
+    # Keep pytest anchored inside the sandboxed workspace so it never walks up
+    # past private_root to a host pyproject.toml or /dev/null and fails scandir with EPERM.
+    has_pytest_cfg = any(
+        (jail.root / name).is_file()
+        for name in ("pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
+    )
+    if has_pytest_cfg:
+        env["PYTEST_ADDOPTS"] = "--rootdir=."
+    else:
+        sandbox_ini = scratch / "pytest.ini"
+        if not sandbox_ini.exists():
+            sandbox_ini.write_text("[pytest]\n", encoding="utf-8")
+        env["PYTEST_ADDOPTS"] = f"-c {TOOL_TEMP_DIR}/pytest.ini --rootdir=."
     base = json.dumps(str(private_root), ensure_ascii=False)
     work = json.dumps(str(jail.root), ensure_ascii=False)
     # Allow stat/lstat/realpath metadata traversal ONLY on the exact ancestor directories
