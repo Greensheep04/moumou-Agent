@@ -34,7 +34,7 @@ flowchart LR
 | Trace 存储 | `src/moumou/trace/recorder.py`、`src/moumou/store/trace.py` | 日志、精确任务查询及 SQLite 恢复 |
 | 正式评测 | `src/moumou/eval/` | 原始题源、连续团队、交付闭包校验、指标与离线证据工具 |
 
-`Engine` 支持注入工具、工作区、Channel、HumanIO 和记忆实现，默认任务状态保存在 SQLite。扩展约定见[接口说明](INTERFACES.md)，按模块拆解的源码导读见[模块化文档索引](modules/README.md)与[浏览器工作台技术文档](modules/06-ui-and-browser.md)。
+`Engine` 支持注入工具、工作区、Channel、HumanIO 和记忆实现，默认任务状态保存在 SQLite。扩展约定见[接口说明](INTERFACES.md)，浏览器桌面工作台实现细节见[浏览器工作台技术文档](modules/06-ui-and-browser.md)。
 
 ## 一个任务如何执行
 
