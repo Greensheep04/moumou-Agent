@@ -23,6 +23,13 @@ const ROLE_LABELS = {
   research: "投研代理", risk: "风控代理", marketing: "市场代理",
 };
 
+const ROLE_TONES = {
+  planner: "planner", lead: "planner", chief_editor: "planner", fund_manager: "planner",
+  dev: "builder", reporter: "builder", research: "builder",
+  qa: "checker", fact_checker: "checker", risk: "checker",
+  release: "shipper", editor: "shipper", marketing: "shipper",
+};
+
 const TOOL_LABELS = {
   web_search: "联网检索", read_source: "精读来源", source_history: "查询来源库",
   source_access_audit: "审计来源记录", verify_source_quote: "批量引文核验",
@@ -91,10 +98,23 @@ function roleLabel(role, taskId = "") {
   return role || "代理";
 }
 
-function eventRoleName(event, tasks) {
+function roleTone(role, taskId = "") {
+  if (ROLE_TONES[role]) return ROLE_TONES[role];
+  if (!role && /^t\d+$/.test(taskId)) return "planner";
+  return "builder";
+}
+
+function eventRoleKey(event, tasks) {
   const task = (tasks || []).find((item) => item.id === event.task);
-  const role = task?.role || event.role || (event.agent ? event.agent.split("@")[0] : "");
-  return roleLabel(role, event.task || "");
+  return task?.role || event.role || (event.agent ? event.agent.split("@")[0] : "");
+}
+
+function eventRoleName(event, tasks) {
+  return roleLabel(eventRoleKey(event, tasks), event.task || "");
+}
+
+function eventRoleTone(event, tasks) {
+  return roleTone(eventRoleKey(event, tasks), event.task || "");
 }
 
 function toolLabel(tool) {
@@ -675,8 +695,9 @@ function getOrCreateLiveTurn(event, snapshot) {
   let turn = state.liveTurns.get(reqId);
   if (turn) return turn;
   const roleName = eventRoleName(event, snapshot?.tasks);
+  const rTone = eventRoleTone(event, snapshot?.tasks);
   turn = {
-    reqId, task: event.task || "", roleName,
+    reqId, task: event.task || "", roleName, roleTone: rTone,
     thinkingItem: null, thinkingLabel: null, thinkingBody: null, thinkingText: "",
     contentWrap: null, contentCard: null, contentBody: null, contentText: "", cursor: null,
     done: false,
@@ -695,6 +716,7 @@ function handleStreamEvent(event, snapshot, phase, fragment) {
       if (state.focusTask && turn.task && turn.task !== state.focusTask) item.hidden = true;
       const head = node("div", undefined, "trail-thinking-head");
       const label = node("span", `${turn.roleName} · 思考思路`, "trail-thinking-label");
+      label.dataset.roleTone = turn.roleTone;
       const meta = node("span", "思考中…", "trail-thinking-meta");
       head.append(label, meta);
       const body = node("div", "", "trail-thinking-body");
@@ -723,6 +745,7 @@ function handleStreamEvent(event, snapshot, phase, fragment) {
       if (state.focusTask && turn.task && turn.task !== state.focusTask) wrap.hidden = true;
       const card = node("div", undefined, "stream-content-card");
       const head = node("div", undefined, "stream-role-tag");
+      head.dataset.roleTone = turn.roleTone;
       head.append(node("span", "", "status-dot running"), node("span", `${turn.roleName}${turn.task ? " · " + turn.task : ""}`));
       const body = node("div", "", "md-body");
       const cursor = node("span", "", "stream-cursor");
@@ -857,7 +880,9 @@ function buildActivityRow(event, tasks) {
     targetText = event.version || (event.files ? event.files.join(", ") : "");
   }
 
-  main.append(node("span", badgeText, badgeCls));
+  const badgeEl = node("span", badgeText, badgeCls);
+  if (!isErr) badgeEl.dataset.roleTone = eventRoleTone(event, tasks);
+  main.append(badgeEl);
   if (targetText) {
     const tEl = node("span", targetText, "tool-target");
     tEl.title = targetText;
@@ -995,8 +1020,10 @@ function setFocusTask(taskId) {
   if (focused) {
     const task = (state.snapshot?.tasks || []).find((t) => t.id === focused);
     $("focus-label").textContent = `聚焦：${roleLabel(task?.role, focused)} (${focused})`;
+    $("focus-bar").dataset.roleTone = roleTone(task?.role, focused);
     $("focus-bar").hidden = false;
   } else {
+    delete $("focus-bar").dataset.roleTone;
     $("focus-bar").hidden = true;
   }
   for (const act of document.querySelectorAll("#rounds .round-activity")) {
@@ -1320,6 +1347,7 @@ function buildSubagentCard(task) {
       + (isOpen ? " is-open" : ""),
   );
   card.dataset.task = task.id;
+  card.dataset.roleTone = roleTone(task.role, task.id);
 
   const summary = node("button", undefined, "subagent-summary");
   summary.type = "button";
