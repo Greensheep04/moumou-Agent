@@ -4,6 +4,19 @@
 
 [简体中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
+## 2026-12-01 · Web UI Interaction Logic & Visual Polish
+
+- Persistent error banner and inline card validation
+- In-place right-inspector updates preserving open and focus state
+- Chronological per-round layout for multi-turn sessions
+- Focused pending-request layout and concurrent-run confirmation
+- Unified typography, weight, radius tokens and system font stack
+- WCAG AA light and dark theme contrast improvements
+- Restrained accent usage with semantic subagent role colors
+- Reduced list hover jitter and cleaner right-inspector hierarchy
+
+---
+
 ## 2026-11-30 · Browser Desktop Workbench & Major Execution Speedup
 
 This release introduces a local **Browser Desktop Workbench (GUI)** for Moumou alongside a comprehensive end-to-end speedup and smoother human-in-the-loop experience.
