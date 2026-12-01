@@ -1,4 +1,4 @@
-/* Moumou Agent Workbench — Warm Parchment & Terracotta (Claude-inspired studio)
+/* Moumou Agent Workbench — Warm Parchment & Terracotta
    Designed with deliberate restraint, tactile micro-interactions, and dual light/dark themes. */
 
 :root,
@@ -14,15 +14,15 @@
 
   --ink-primary: #1f1d1a;
   --ink-secondary: #5c564e;
-  --ink-muted: #857d73;
+  --ink-muted: #6b645b;
 
   --border: #e5ddd0;
   --border-strong: #d3c8b8;
 
-  --accent: #d97757;
-  --accent-hover: #c46141;
+  --accent: #b4532f;
+  --accent-hover: #9c4526;
   --accent-soft: #fbf0eb;
-  --accent-ring: rgba(217, 119, 87, 0.26);
+  --accent-ring: rgba(180, 83, 47, 0.24);
 
   --status-running: #2b6cb0;
   --status-running-soft: #eef5fc;
@@ -36,7 +36,7 @@
   --shadow-sm: 0 1px 2px rgba(31, 29, 26, 0.05);
   --shadow-md: 0 4px 14px rgba(31, 29, 26, 0.08);
   --shadow-lg: 0 20px 56px rgba(31, 29, 26, 0.18);
-  --shadow-accent: 0 4px 14px rgba(217, 119, 87, 0.28);
+  --shadow-accent: 0 4px 14px rgba(180, 83, 47, 0.24);
 
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-press: cubic-bezier(0.4, 0, 0.2, 1);
@@ -74,7 +74,7 @@
 
   --ink-primary: #f3efe9;
   --ink-secondary: #b3aaa0;
-  --ink-muted: #82796f;
+  --ink-muted: #9a9085;
 
   --border: #322d28;
   --border-strong: #474038;
@@ -84,14 +84,14 @@
   --accent-soft: rgba(226, 133, 100, 0.16);
   --accent-ring: rgba(226, 133, 100, 0.30);
 
-  --status-running: #60a5fa;
-  --status-running-soft: rgba(96, 165, 250, 0.14);
-  --status-waiting: #fbbf24;
-  --status-waiting-soft: rgba(251, 191, 36, 0.14);
-  --status-success: #4ade80;
-  --status-success-soft: rgba(74, 222, 128, 0.14);
-  --status-error: #f87171;
-  --status-error-soft: rgba(248, 113, 113, 0.14);
+  --status-running: #7aa7d9;
+  --status-running-soft: rgba(122, 167, 217, 0.14);
+  --status-waiting: #d9b062;
+  --status-waiting-soft: rgba(217, 176, 98, 0.14);
+  --status-success: #7cc29a;
+  --status-success-soft: rgba(124, 194, 154, 0.14);
+  --status-error: #e08a80;
+  --status-error-soft: rgba(224, 138, 128, 0.14);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
   --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.38);
@@ -188,7 +188,7 @@ button, summary, select { cursor: pointer; }
 .btn-danger {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 32px; padding: 5px 12px; border-radius: var(--r-md);
-  border: 1px solid rgba(200, 50, 50, 0.28);
+  border: 1px solid color-mix(in srgb, var(--status-error) 28%, transparent);
   background: var(--status-error-soft); color: var(--status-error);
   font-size: var(--fs-sm); font-weight: var(--fw-medium);
 }
@@ -431,14 +431,14 @@ details[open] > summary .chevron { transform: rotate(90deg); }
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 9px 22px;
   background: var(--status-error-soft); color: var(--status-error);
-  border-bottom: 1px solid rgba(200, 50, 50, 0.22);
+  border-bottom: 1px solid color-mix(in srgb, var(--status-error) 24%, transparent);
   font-size: var(--fs-sm);
 }
 .error-close {
   border: 0; background: transparent; color: inherit; font-size: 18px;
   width: 24px; height: 24px; border-radius: var(--r-sm); display: inline-grid; place-items: center;
 }
-.error-close:hover { background: rgba(200, 50, 50, 0.14); }
+.error-close:hover { background: color-mix(in srgb, var(--status-error) 14%, transparent); }
 
 /* ======================== Conversation Thread ======================== */
 
@@ -974,7 +974,7 @@ details[open] > summary .chevron { transform: rotate(90deg); }
 }
 .effort-option:hover { background: var(--bg-subtle); transform: translateX(2px); }
 .effort-option:active { transform: scale(0.98); }
-.effort-option.selected { background: var(--accent-soft); border-color: rgba(217, 119, 87, 0.25); }
+.effort-option.selected { background: var(--accent-soft); border-color: var(--accent-ring); }
 .effort-opt-main { display: flex; flex-direction: column; gap: 1px; }
 .effort-opt-main strong { font-size: var(--fs-sm); font-weight: var(--fw-bold); color: var(--ink-primary); }
 .effort-opt-main small { font-size: var(--fs-xs); color: var(--ink-muted); }
@@ -1050,7 +1050,7 @@ details[open] > summary .chevron { transform: rotate(90deg); }
 }
 .subagent-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
 .subagent-card.focused { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
-.subagent-card.running { border-color: rgba(43, 108, 176, 0.42); }
+.subagent-card.running { border-color: color-mix(in srgb, var(--status-running) 42%, transparent); }
 .subagent-card.child { margin-left: 12px; }
 
 .subagent-summary {
@@ -1186,7 +1186,7 @@ details[open] > summary .chevron { transform: rotate(90deg); }
 
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 100;
-  background: rgba(15, 18, 25, 0.54);
+  background: rgba(20, 16, 12, 0.5);
   backdrop-filter: blur(4px);
   display: grid; place-items: center;
   padding: 24px;
