@@ -163,6 +163,53 @@ function node(tag, text, cls) {
   return el;
 }
 
+function svgIcon(paths, size = 14, cls = "") {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  if (cls) svg.setAttribute("class", cls);
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attrs] of paths) {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.append(el);
+  }
+  return svg;
+}
+
+function folderSvg() {
+  return svgIcon([["path", {d: "M1.8 4.2A1.2 1.2 0 0 1 3 3h3l1.4 1.5H13a1.2 1.2 0 0 1 1.2 1.2v6.1A1.2 1.2 0 0 1 13 13H3a1.2 1.2 0 0 1-1.2-1.2V4.2z"}]], 14, "file-icon");
+}
+
+function fileSvg() {
+  return svgIcon([
+    ["path", {d: "M4 2h5.2L12.5 5.3V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"}],
+    ["polyline", {points: "9 2 9 5.5 12.5 5.5"}],
+  ], 14, "file-icon");
+}
+
+function eyeSvg() {
+  return svgIcon([
+    ["path", {d: "M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"}],
+    ["circle", {cx: "8", cy: "8", r: "1.9"}],
+  ], 15);
+}
+
+function downloadSvg() {
+  return svgIcon([
+    ["path", {d: "M8 2.5v7.5"}],
+    ["polyline", {points: "5 7.2 8 10.2 11 7.2"}],
+    ["path", {d: "M3 13h10"}],
+  ], 15);
+}
+
 function chevronSvg() {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -931,20 +978,21 @@ function pushMiniEvent(event, tasks) {
     list = [];
     state.eventsByTask.set(tid, list);
   }
+  const time = formatTime(event.at);
   let text = "";
   if (event.event === "tool_started" || event.event === "tool") {
     const suffix = event.event === "tool_started" ? "执行中…" : (event.status === "error" ? "失败" : "完成");
-    text = `${formatTime(event.at)} ${toolLabel(event.tool)}${event.args_preview ? " · " + event.args_preview : ""} (${suffix})`;
+    text = `${toolLabel(event.tool)}${event.args_preview ? " · " + event.args_preview : ""} (${suffix})`;
   } else if (event.event === "llm") {
     const sec = event.start ? elapsed(event.start, new Date(event.at).getTime()) + "s" : "";
-    text = `${formatTime(event.at)} 模型推理完成 ${sec}`;
+    text = sec ? `模型推理完成 · ${sec}` : "模型推理完成";
   } else if (event.event === "published_version") {
-    text = `${formatTime(event.at)} 已发布 ${(event.files || []).join(", ")}`;
+    text = `已发布 ${(event.files || []).join(", ")}`;
   } else if (event.event === "acceptance" && event.tool === "verdict") {
-    text = `${formatTime(event.at)} 机器验收${event.status === "error" ? "未通过" : "通过"}`;
+    text = `机器验收${event.status === "error" ? "未通过" : "通过"}`;
   }
   if (!text) return;
-  list.push(text);
+  list.push({time, text});
   if (list.length > 16) list.shift();
 }
 
@@ -1454,7 +1502,16 @@ function patchSubagentCard(card, task) {
     const prevScrollTop = refs.miniWrap.scrollTop;
     refs.miniWrap.dataset.sig = miniSig;
     refs.miniWrap.hidden = !recentMini.length;
-    refs.miniWrap.replaceChildren(...recentMini.map((line) => node("div", line, "mini-event")));
+    refs.miniWrap.replaceChildren(...recentMini.map((item) => {
+      const row = node("div", undefined, "mini-event");
+      if (typeof item === "string") {
+        row.textContent = item;
+      } else {
+        if (item.time) row.append(node("span", item.time, "mini-time"));
+        row.append(node("span", item.text));
+      }
+      return row;
+    }));
     refs.miniWrap.scrollTop = wasAtBottom ? refs.miniWrap.scrollHeight : prevScrollTop;
   }
 
@@ -1584,9 +1641,11 @@ function renderDetail(force = false) {
     block.addEventListener("toggle", () => {
       state.uiOpen.set(pubKey, block.open);
     });
+    const pubTask = tasks.find((t) => t.id === pub.task);
+    const groupTitle = `${roleLabel(pubTask?.role, pub.task)} · ${pub.files.length} 个文件`;
     const summary = node("summary");
     const left = node("span");
-    left.append(chevronSvg(), node("span", ` ${pub.task} (${pub.files.length} 文件)`));
+    left.append(chevronSvg(), node("span", ` ${groupTitle}`));
     summary.append(left, node("span", pub.version.slice(0, 8), "subagent-task-id"));
     const items = node("div", undefined, "delivery-items");
     for (const file of pub.files) {
@@ -1595,11 +1654,25 @@ function renderDetail(force = false) {
       nameEl.title = file.path;
       const btns = node("div", undefined, "delivery-btns");
       const dlUrl = apiPath("/artifact", {task: pub.task, version: pub.version, path: file.path});
-      btns.append(button("预览", () => openArtifactPreview(pub.task, pub.version, file.path, dlUrl), "btn-secondary btn-sm"));
-      const dl = node("a", "下载", "btn-secondary btn-sm");
+      const openPreview = () => openArtifactPreview(pub.task, pub.version, file.path, dlUrl);
+      row.addEventListener("click", openPreview);
+      const prevBtn = node("button", undefined, "delivery-icon-btn");
+      prevBtn.type = "button";
+      prevBtn.setAttribute("aria-label", `预览 ${file.path}`);
+      prevBtn.title = `预览 ${file.path}`;
+      prevBtn.append(eyeSvg());
+      prevBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openPreview();
+      });
+      const dl = node("a", undefined, "delivery-icon-btn");
       dl.href = dlUrl;
       dl.download = "";
-      btns.append(dl);
+      dl.setAttribute("aria-label", `下载 ${file.path}`);
+      dl.title = `下载 ${file.path}`;
+      dl.append(downloadSvg());
+      dl.addEventListener("click", (e) => e.stopPropagation());
+      btns.append(prevBtn, dl);
       row.append(nameEl, btns);
       items.append(row);
     }
@@ -1632,8 +1705,10 @@ async function loadWorkspace(path) {
           if (item.directory) loadWorkspace(nextPath);
           else openWorkspacePreview(owner, nextPath);
         }, "file-row");
+        const nameSpan = node("span", undefined, "file-name");
+        nameSpan.append(item.directory ? folderSvg() : fileSvg(), node("span", item.name));
         row.append(
-          node("span", (item.directory ? "📁 " : "📄 ") + item.name, "file-name"),
+          nameSpan,
           node("span", item.directory ? "目录" : formatBytes(item.size), "file-size"),
         );
         list.append(row);
