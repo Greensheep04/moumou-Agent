@@ -54,7 +54,9 @@ const state = {
   lastResultsKey: "",
   lastPhasesKey: "",
   uiOpen: new Map(),
-  activeTrail: null,
+  rounds: new Map(),
+  activeTrails: new Map(),
+  requestPhase: new Map(),
   trails: [],
   lastProgress: "",
   stopRequested: false,
@@ -398,18 +400,21 @@ function resetRun(id, scenario = "") {
   Object.assign(state, {
     id, scenario, stream: null, snapshot: null, pendingKey: "",
     lastDetailKey: "", lastAgentsStructKey: "", lastWorkspaceOwners: "", lastResultsKey: "", lastPhasesKey: "",
-    workspace: null, path: "", activeTrail: null, trails: [], lastProgress: "",
+    workspace: null, path: "", trails: [], lastProgress: "",
     stopRequested: false, focusTask: null, composerMode: "followup",
     serverError: "", localError: "", dismissedServerError: "",
   });
   state.uiOpen.clear();
+  state.rounds.clear();
+  state.activeTrails.clear();
+  state.requestPhase.clear();
   state.events.clear();
   state.eventsByTask.clear();
   state.liveTurns.clear();
   state.staged.clear();
   state.consumed.clear();
   activeOperations.clear();
-  ["activity", "live-stream", "answers", "pending", "goal", "detail-body"].forEach((k) => $(k).replaceChildren());
+  ["rounds", "pending", "detail-body"].forEach((k) => $(k).replaceChildren());
   $("welcome").hidden = Boolean(id);
   $("run-status").hidden = !id;
   $("run-status").textContent = id ? "正在读取" : "";
@@ -418,7 +423,7 @@ function resetRun(id, scenario = "") {
   $("run-title").textContent = id ? "正在载入运行…" : "新建任务";
   $("connection").textContent = "";
   $("inspector-summary").textContent = "";
-  ["scenario", "stop", "goal", "run-controls", "focus-bar"].forEach((k) => { $(k).hidden = true; });
+  ["scenario", "stop", "run-controls", "focus-bar"].forEach((k) => { $(k).hidden = true; });
   setError();
   updateComposerModeUI();
   if (!id) renderDetail(true);
@@ -463,7 +468,67 @@ async function selectRun(id, scenario = "") {
   }
 }
 
-/* ======================== Unified Borderless Work Trail ======================== */
+/* ======================== Per-Round Containers & Unified Work Trail ======================== */
+
+function phaseNumber(phase) {
+  const m = String(phase || "").match(/(\d+)$/);
+  return m ? Number(m[1]) : 1;
+}
+
+function phaseFromTaskId(taskId) {
+  const m = String(taskId || "").match(/^t(\d+)(?:\.|$)/);
+  return m ? `task_${m[1]}` : "";
+}
+
+function phaseOfEvent(event, snapshot) {
+  if (event?.phase && /^task_\d+$/.test(event.phase)) return event.phase;
+  const fromTask = phaseFromTaskId(event?.task);
+  if (fromTask) return fromTask;
+  if (event?.request?.task_id) {
+    const reqPhase = phaseFromTaskId(event.request.task_id);
+    if (reqPhase) {
+      if (event.request.id) state.requestPhase.set(event.request.id, reqPhase);
+      return reqPhase;
+    }
+  }
+  if (event?.response?.request_id && state.requestPhase.has(event.response.request_id)) {
+    return state.requestPhase.get(event.response.request_id);
+  }
+  const latest = snapshot?.phases?.length ? snapshot.phases[snapshot.phases.length - 1].phase : "task_1";
+  const resolved = latest || "task_1";
+  if (event?.request?.id) state.requestPhase.set(event.request.id, resolved);
+  return resolved;
+}
+
+function ensureRound(phase) {
+  const key = phase || "task_1";
+  const existing = state.rounds.get(key);
+  if (existing) return existing;
+  const num = phaseNumber(key);
+  const section = node("section", undefined, "round");
+  section.dataset.phase = key;
+  if (num > 1) {
+    section.append(node("div", `第 ${num} 轮`, "phase-divider"));
+  }
+  const goal = node("div", undefined, "round-goal");
+  const activity = node("div", undefined, "round-activity");
+  const answer = node("div", undefined, "round-answer");
+  section.append(goal, activity, answer);
+
+  const container = $("rounds");
+  let inserted = false;
+  for (const child of container.children) {
+    if (phaseNumber(child.dataset.phase) > num) {
+      container.insertBefore(section, child);
+      inserted = true;
+      break;
+    }
+  }
+  if (!inserted) container.append(section);
+  const entry = {phase: key, num, section, goal, activity, answer};
+  state.rounds.set(key, entry);
+  return entry;
+}
 
 function eventTimestampMs(event) {
   const raw = event?.start || event?.at;
@@ -472,8 +537,13 @@ function eventTimestampMs(event) {
   return Number.isNaN(ts) ? Date.now() : ts;
 }
 
-function ensureWorkTrail(parent, event) {
-  if (state.activeTrail) return state.activeTrail;
+function ensureWorkTrail(phase, parent, event) {
+  const key = phase || "task_1";
+  for (const [otherPhase] of state.activeTrails) {
+    if (otherPhase !== key) closeActiveTrail(otherPhase);
+  }
+  const existing = state.activeTrails.get(key);
+  if (existing) return existing;
   const startedAt = eventTimestampMs(event);
   const el = node("div", undefined, "work-trail is-active");
   const toggle = node("button", undefined, "work-trail-toggle");
@@ -499,15 +569,16 @@ function ensureWorkTrail(parent, event) {
   });
 
   const trail = {
+    phase: key,
     el, toggle, dot, headline, duration, list,
     startedAt, lastAt: startedAt,
     thinkCount: 0, stepCount: 0,
     liveHeadline: "",
     active: true,
   };
-  state.activeTrail = trail;
+  state.activeTrails.set(key, trail);
   state.trails.push(trail);
-  (parent || $("activity")).append(el);
+  (parent || ensureRound(key).activity).append(el);
   return trail;
 }
 
@@ -543,18 +614,25 @@ function settleTrailSummary(trail) {
   updateTrailTiming(trail);
 }
 
-function closeActiveTrail() {
-  const trail = state.activeTrail;
-  if (!trail) return;
-  trail.active = false;
-  trail.el.classList.remove("is-active");
-  settleTrailSummary(trail);
-  state.activeTrail = null;
+function closeActiveTrail(phase) {
+  if (phase) {
+    const trail = state.activeTrails.get(phase);
+    if (!trail) return;
+    trail.active = false;
+    trail.el.classList.remove("is-active");
+    settleTrailSummary(trail);
+    state.activeTrails.delete(phase);
+    return;
+  }
+  for (const [key] of [...state.activeTrails]) {
+    closeActiveTrail(key);
+  }
 }
 
 function updateActiveTrailTiming() {
-  if (state.activeTrail && state.activeTrail.active) {
-    updateTrailTiming(state.activeTrail, Date.now());
+  const now = Date.now();
+  for (const trail of state.activeTrails.values()) {
+    if (trail.active) updateTrailTiming(trail, now);
   }
 }
 
@@ -575,10 +653,10 @@ function getOrCreateLiveTurn(event, snapshot) {
   return turn;
 }
 
-function handleStreamEvent(event, snapshot, fragment) {
+function handleStreamEvent(event, snapshot, phase, fragment) {
   const turn = getOrCreateLiveTurn(event, snapshot);
   if (event.channel === "reasoning" && event.delta) {
-    const trail = ensureWorkTrail(fragment, event);
+    const trail = ensureWorkTrail(phase, fragment, event);
     if (!turn.thinkingItem) {
       const item = node("div", undefined, "trail-item trail-thinking is-live");
       item.dataset.task = turn.task;
@@ -607,7 +685,7 @@ function handleStreamEvent(event, snapshot, fragment) {
   }
   if (event.channel === "content" && event.delta) {
     if (!turn.contentCard) {
-      closeActiveTrail();
+      closeActiveTrail(phase);
       const wrap = node("div", undefined, "stream-turn");
       wrap.dataset.task = turn.task;
       if (state.focusTask && turn.task && turn.task !== state.focusTask) wrap.hidden = true;
@@ -618,7 +696,7 @@ function handleStreamEvent(event, snapshot, fragment) {
       const cursor = node("span", "", "stream-cursor");
       card.append(head, body, cursor);
       wrap.append(card);
-      (fragment || $("activity")).append(wrap);
+      (fragment || ensureRound(phase).activity).append(wrap);
       turn.contentWrap = wrap;
       turn.contentCard = card;
       turn.contentBody = body;
@@ -767,7 +845,7 @@ function buildActivityRow(event, tasks) {
   return row;
 }
 
-function recordExecution(event, tasks, fragment) {
+function recordExecution(event, tasks, phase, fragment) {
   const isModel = ["llm", "llm_request_started"].includes(event.event);
   const key = event.key && [event.task, isModel ? "model" : "tool", event.key].join("/");
   const isStart = event.event.endsWith("_started");
@@ -780,7 +858,7 @@ function recordExecution(event, tasks, fragment) {
     if (active.trail) setTrailHeadline(active.trail, activityHeadline(event, tasks), event);
     return;
   }
-  const trail = ensureWorkTrail(fragment, event);
+  const trail = ensureWorkTrail(phase, fragment, event);
   const row = buildActivityRow(event, tasks);
   trail.list.append(row);
   trail.stepCount += 1;
@@ -817,32 +895,43 @@ function addEvents(events, snapshot) {
   if (!events || !events.length) return;
   const thread = $("thread");
   const follow = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 100;
-  const fragment = document.createDocumentFragment();
+  const fragments = new Map();
+  function fragFor(phase) {
+    let frag = fragments.get(phase);
+    if (!frag) {
+      frag = document.createDocumentFragment();
+      fragments.set(phase, frag);
+    }
+    return frag;
+  }
+
   for (const event of events) {
     if (state.events.has(event.id)) continue;
     state.events.set(event.id, event);
+    const phase = phaseOfEvent(event, snapshot);
+    const fragment = fragFor(phase);
     if (event.type === "stream") {
-      handleStreamEvent(event, snapshot, fragment);
+      handleStreamEvent(event, snapshot, phase, fragment);
       continue;
     }
     if (event.type === "activity") {
       pushMiniEvent(event, snapshot.tasks);
-      if (event.event === "instructor_task_posted" && state.activeTrail) {
+      if (event.event === "instructor_task_posted") {
         closeActiveTrail();
       }
       const progress = progressText(event, snapshot.tasks);
       if (progress && state.lastProgress !== progress) {
         state.lastProgress = progress;
-        const trail = ensureWorkTrail(fragment, event);
+        const trail = ensureWorkTrail(phase, fragment, event);
         const p = node("p", progress, "trail-item progress-milestone");
         p.dataset.task = event.task || "";
         if (state.focusTask && event.task && event.task !== state.focusTask) p.hidden = true;
         trail.list.append(p);
         setTrailHeadline(trail, progress, event);
       }
-      recordExecution(event, snapshot.tasks, fragment);
+      recordExecution(event, snapshot.tasks, phase, fragment);
     } else {
-      closeActiveTrail();
+      closeActiveTrail(phase);
       const card = node("details", undefined, "human-event");
       const prefix = event.type === "request" ? "代理请求确认" : event.type === "answer" ? "你的答复" : "团队通知";
       const decisionLabel = {approve: "已批准", revise: "打回修改", reject: "已拒绝"}[event.response?.decision];
@@ -860,7 +949,9 @@ function addEvents(events, snapshot) {
       fragment.append(card);
     }
   }
-  if (fragment.childNodes.length) $("activity").append(fragment);
+  for (const [phase, frag] of fragments) {
+    if (frag.childNodes.length) ensureRound(phase).activity.append(frag);
+  }
   if (follow) thread.scrollTop = thread.scrollHeight;
 }
 
@@ -876,24 +967,22 @@ function setFocusTask(taskId) {
   } else {
     $("focus-bar").hidden = true;
   }
-  for (const el of $("activity").children) {
-    if (el.classList.contains("work-trail")) {
-      const items = [...el.querySelectorAll(".trail-item")];
-      let visible = 0;
-      for (const item of items) {
-        const match = !focused || !item.dataset.task || item.dataset.task === focused;
-        item.hidden = !match;
-        if (match) visible++;
+  for (const act of document.querySelectorAll("#rounds .round-activity")) {
+    for (const el of act.children) {
+      if (el.classList.contains("work-trail")) {
+        const items = [...el.querySelectorAll(".trail-item")];
+        let visible = 0;
+        for (const item of items) {
+          const match = !focused || !item.dataset.task || item.dataset.task === focused;
+          item.hidden = !match;
+          if (match) visible++;
+        }
+        el.hidden = Boolean(focused && visible === 0);
+        continue;
       }
-      el.hidden = Boolean(focused && visible === 0);
-      continue;
+      const tid = el.dataset.task;
+      el.hidden = Boolean(focused && tid && tid !== focused);
     }
-    const tid = el.dataset.task;
-    el.hidden = Boolean(focused && tid && tid !== focused);
-  }
-  for (const el of $("live-stream").children) {
-    const tid = el.dataset.task;
-    el.hidden = Boolean(focused && tid && tid !== focused);
   }
   renderDetail(false);
 }
@@ -928,39 +1017,36 @@ function render(snapshot) {
   }
   $("scenario").value = snapshot.scenario;
 
-  // Render phase goals (supports multi-phase Task 1 -> Task 2 cleanly!)
+  // Render phase goals into each round's .round-goal in chronological order
   const phases = snapshot.phases?.length ? snapshot.phases : (snapshot.goal ? [{phase: "task_1", goal: snapshot.goal}] : []);
   const phasesKey = JSON.stringify(phases.map((p) => [p.phase, p.goal]));
   if (phasesKey !== state.lastPhasesKey && phases.length) {
     state.lastPhasesKey = phasesKey;
-    const goalEl = $("goal");
-    goalEl.replaceChildren(...phases.map((p, idx) => {
-      const wrap = document.createDocumentFragment();
-      if (phases.length > 1) {
-        wrap.append(node("div", `第 ${idx + 1} 轮任务 · ${p.phase.toUpperCase()}`, "phase-divider"));
-      }
+    for (const p of phases) {
+      const round = ensureRound(p.phase || "task_1");
       const bubble = node("div", undefined, "user-bubble");
       const head = node("div", undefined, "user-bubble-head");
-      head.append(node("span", phases.length > 1 ? `你 · ${p.phase.toUpperCase()}` : "你的任务要求"));
+      head.append(node("span", "你"));
       bubble.append(head, node("div", p.goal));
-      wrap.append(bubble);
-      return wrap;
-    }));
-    goalEl.hidden = false;
+      round.goal.replaceChildren(bubble);
+    }
   }
 
-  // Render final Markdown answer cards with phase & timestamp badges
+  // Render final Markdown answer cards into each round's .round-answer
   const resultsKey = JSON.stringify(snapshot.results);
   if (state.lastResultsKey !== resultsKey) {
     state.lastResultsKey = resultsKey;
-    $("answers").replaceChildren(...snapshot.results.map((result, idx) => {
+    for (const r of state.rounds.values()) r.answer.replaceChildren();
+    (snapshot.results || []).forEach((result, idx) => {
+      const phase = result.phase || `task_${idx + 1}`;
+      const round = ensureRound(phase);
       const card = node("article", undefined, "result-card");
       const head = node("div", undefined, "result-card-head");
       const title = node("div", undefined, "result-card-title");
-      const phaseNum = result.phase ? result.phase.replace("task_", "") : String(idx + 1);
+      const phaseNum = String(phaseNumber(phase));
       title.append(
         node("span", "", "status-dot " + statusTone(result.review || result.status)),
-        node("span", snapshot.results.length > 1 ? `第 ${phaseNum} 轮交付答复` : "团队交付答复"),
+        node("span", (snapshot.results || []).length > 1 ? `第 ${phaseNum} 轮交付答复` : "团队交付答复"),
       );
       const right = node("div", undefined, "title-meta");
       if (result.review) {
@@ -978,8 +1064,8 @@ function render(snapshot) {
         }
         card.append(filesRow);
       }
-      return card;
-    }));
+      round.answer.append(card);
+    });
   }
 
   // Only update serverError from snapshot; preserve localError across SSE pushes
