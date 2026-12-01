@@ -143,6 +143,13 @@
           </div>
           <label for="goal-input" class="sr-only">任务要求</label>
           <textarea id="goal-input" rows="3" placeholder="输入任务目标、限制条件与期望交付物…" required></textarea>
+          <div id="composer-confirm" class="composer-confirm" hidden role="alert">
+            <span>当前任务仍在运行，要开启一个新会话吗？（当前任务会在后台继续）</span>
+            <div class="composer-confirm-actions">
+              <button id="confirm-new-run" type="button" class="btn-primary btn-sm">开新会话</button>
+              <button id="cancel-new-run" type="button" class="btn-secondary btn-sm">取消</button>
+            </div>
+          </div>
           <div class="composer-footer">
             <span id="compose-hint" class="compose-hint">Ctrl / ⌘ + Enter 发送</span>
             <div class="composer-actions">

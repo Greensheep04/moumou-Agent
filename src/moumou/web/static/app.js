@@ -66,6 +66,8 @@ const state = {
   serverError: "",
   localError: "",
   dismissedServerError: "",
+  focusedRequests: new Set(),
+  confirmBypass: false,
 };
 
 const activeOperations = new Map();
@@ -369,27 +371,54 @@ async function listRuns() {
   }));
 }
 
+function isRunActiveStatus(status) {
+  return ["running", "waiting", "starting"].includes(status);
+}
+
+function hideComposerConfirm() {
+  const bar = $("composer-confirm");
+  if (bar) bar.hidden = true;
+}
+
 function updateComposerModeUI() {
+  const hasPending = Boolean(state.snapshot?.pending?.length);
+  const runningActive = Boolean(state.id && isRunActiveStatus(state.snapshot?.status));
   const canFollowup = Boolean(state.id && state.snapshot?.can_followup);
-  $("composer-mode-bar").hidden = !canFollowup;
+  $("composer-mode-bar").hidden = !canFollowup || hasPending;
   const isFollowup = canFollowup && state.composerMode === "followup";
   $("mode-followup").classList.toggle("active", isFollowup);
   $("mode-followup").setAttribute("aria-pressed", isFollowup ? "true" : "false");
   $("mode-new").classList.toggle("active", !isFollowup);
   $("mode-new").setAttribute("aria-pressed", !isFollowup ? "true" : "false");
 
-  if (!state.id) {
-    $("goal-input").placeholder = "输入任务目标、限制条件与期望交付物…";
-    $("send-task").textContent = "发送任务";
+  const compose = $("compose");
+  const goalInput = $("goal-input");
+  const sendBtn = $("send-task");
+  compose.classList.toggle("is-deferred", hasPending);
+  goalInput.rows = hasPending ? 1 : 3;
+  sendBtn.className = hasPending ? "btn-secondary" : "btn-primary";
+  if (!runningActive || isFollowup) hideComposerConfirm();
+
+  if (hasPending) {
+    goalInput.placeholder = "请先处理上方的确认请求";
+    sendBtn.textContent = "发送新任务";
+    $("compose-hint").textContent = "当前任务仍在运行，发送将开启新会话";
+  } else if (!state.id) {
+    goalInput.placeholder = "输入任务目标、限制条件与期望交付物…";
+    sendBtn.textContent = "发送任务";
     $("compose-hint").textContent = "Ctrl / ⌘ + Enter 发送";
   } else if (isFollowup) {
     const nextIdx = (state.snapshot?.phases?.length || 1) + 1;
-    $("goal-input").placeholder = `输入第 ${nextIdx} 轮追发任务（将继承当前工作区文件与团队记忆）…`;
-    $("send-task").textContent = "继续追发";
+    goalInput.placeholder = `输入第 ${nextIdx} 轮追发任务（将继承当前工作区文件与团队记忆）…`;
+    sendBtn.textContent = "继续追发";
     $("compose-hint").textContent = "将在当前会话内续跑 · Ctrl / ⌘ + Enter 发送";
+  } else if (runningActive) {
+    goalInput.placeholder = "输入新任务要求（将开启一个全新独立会话）…";
+    sendBtn.textContent = "发送新任务";
+    $("compose-hint").textContent = "当前任务仍在运行，发送将开启新会话";
   } else {
-    $("goal-input").placeholder = "输入新任务要求（将开启一个全新独立会话）…";
-    $("send-task").textContent = "发送新任务";
+    goalInput.placeholder = "输入新任务要求（将开启一个全新独立会话）…";
+    sendBtn.textContent = "发送新任务";
     $("compose-hint").textContent = state.snapshot?.web ? "将开启全新会话" : "当前为只读历史运行 · 发送将开启新会话";
   }
 }
@@ -405,6 +434,9 @@ function resetRun(id, scenario = "") {
     serverError: "", localError: "", dismissedServerError: "",
   });
   state.uiOpen.clear();
+  state.focusedRequests.clear();
+  state.confirmBypass = false;
+  hideComposerConfirm();
   state.rounds.clear();
   state.activeTrails.clear();
   state.requestPhase.clear();
@@ -1115,10 +1147,22 @@ function liveStatus() {
 /* ======================== Pending Human Requests (Question / Approval / Review) ======================== */
 
 function renderPending(pending) {
-  const key = JSON.stringify((pending || []).map((item) => item.archive_sha256));
+  const list = pending || [];
+  const key = JSON.stringify(list.map((item) => item.archive_sha256));
   if (key === state.pendingKey) return;
   state.pendingKey = key;
-  $("pending").replaceChildren(...(pending || []).map(questionCard));
+  $("pending").replaceChildren(...list.map(questionCard));
+  if (list.length) {
+    const reqId = list[0]?.request?.id;
+    if (reqId && !state.focusedRequests.has(reqId)) {
+      state.focusedRequests.add(reqId);
+      requestAnimationFrame(() => {
+        const firstCard = $("pending").querySelector(".question-card");
+        const focusTarget = firstCard?.querySelector('input[type="radio"], textarea, button:not(:disabled)');
+        focusTarget?.focus();
+      });
+    }
+  }
 }
 
 function questionCard(item) {
@@ -1849,6 +1893,17 @@ $("goal-input").addEventListener("keydown", (e) => {
   }
 });
 
+$("confirm-new-run").addEventListener("click", () => {
+  hideComposerConfirm();
+  state.confirmBypass = true;
+  $("compose").requestSubmit();
+  state.confirmBypass = false;
+});
+$("cancel-new-run").addEventListener("click", () => {
+  hideComposerConfirm();
+  $("goal-input").focus();
+});
+
 $("compose").addEventListener("submit", async (e) => {
   e.preventDefault();
   const submit = $("send-task");
@@ -1856,6 +1911,13 @@ $("compose").addEventListener("submit", async (e) => {
   const submitted = input.value;
   if (!submitted.trim()) return;
   const doFollowup = Boolean(state.id && state.snapshot?.can_followup && state.composerMode === "followup");
+  const runningActive = Boolean(state.id && isRunActiveStatus(state.snapshot?.status));
+  if (!doFollowup && runningActive && !state.confirmBypass) {
+    $("composer-confirm").hidden = false;
+    $("confirm-new-run").focus();
+    return;
+  }
+  hideComposerConfirm();
   submit.disabled = true;
   try {
     if (doFollowup) {
