@@ -164,16 +164,19 @@ async def test_default_websearch_counts_transport_attempts_and_releases_missing_
 
     def response(request):
         seen.append(request)
-        return httpx.Response(200, json={"results": [
-            {"title": "Source", "url": "https://example.test", "content": "Evidence"},
-        ]})
+        return httpx.Response(200, json={
+            "search_metadata": {"status": "Success"},
+            "organic_results": [
+                {"title": "Source", "link": "https://example.test", "snippet": "Evidence"},
+            ],
+        })
 
-    backend = WebSearchTool(api_key="tvly-test-private-key",
+    backend = WebSearchTool(api_key="serpapi-test-private-key",
                             transport=httpx.MockTransport(response))
     tool = SearchBudgetTool(tmp_path / "cache", delegate=backend)
     assert (await tool.run({"query": "first"}, context(tmp_path))).ok
     assert len(seen) == tool.stats()["provider_requests"] == 1
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
     missing = SearchBudgetTool(tmp_path / "missing", delegate=WebSearchTool(
         transport=httpx.MockTransport(lambda _: pytest.fail("no key must not start HTTP")),
     ))
@@ -182,7 +185,7 @@ async def test_default_websearch_counts_transport_attempts_and_releases_missing_
 
 
 async def test_http_errors_are_counted_and_audit_is_recomputable(tmp_path):
-    backend = WebSearchTool(api_key="tvly-test-key", transport=httpx.MockTransport(
+    backend = WebSearchTool(api_key="serpapi-test-key", transport=httpx.MockTransport(
         lambda _: httpx.Response(503),
     ))
     tool = SearchBudgetTool(tmp_path / "cache", delegate=backend)

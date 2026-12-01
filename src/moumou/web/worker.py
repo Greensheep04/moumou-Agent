@@ -149,8 +149,7 @@ async def execute(root: Path, env_file: Path, approval_mode: str, *, phase: str 
         profile.require_key()
         for name in KEY_NAMES:
             os.environ.pop(name, None)
-        search = WebSearchTool(provider=values["MOUMOU_SEARCH_PROVIDER"] or "tavily")
-        search.api_key = values[search.key_env]
+        search = WebSearchTool(api_key=values[WebSearchTool.key_env])
         deletion = DeleteFileTool(protected_paths=(root.parent, env_file))
         tools = ToolRegistry()
         replacements = {"web_search": search, "delete_file": deletion}

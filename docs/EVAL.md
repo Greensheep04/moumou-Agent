@@ -56,7 +56,7 @@ Agent `DONE`、子任务测试全绿和启动器可运行是不同证据。空�
 
 ## 密钥、搜索和上限
 
-使用课程 DeepSeek/HKGAI 配置，密钥保存在本地 `.env`，见[环境说明](SETUP.md)。真实联网搜索需要 `TAVILY_API_KEY`。初始 `--search-requests 6` 覆盖一组两题和全部四角色，缓存命中、去重调用及真实 provider 尝试分别记录。增加配额需要明确人类授权；它不限制学校模型调用额度。
+使用课程 DeepSeek/HKGAI 配置，密钥保存在本地 `.env`，见[环境说明](SETUP.md)。真实联网搜索需要 `SERPAPI_API_KEY`。初始 `--search-requests 6` 覆盖一组两题和全部四角色，缓存命中、去重调用及真实 provider 尝试分别记录。增加配额需要明确人类授权；它不限制学校模型调用额度。
 
 每节点执行上限是协作式循环保护。应记录实际等待、失败调用及中断；场景墙钟时间不等于并发 span 累计时间之和，也不是整进程硬截止保证。
 
@@ -189,4 +189,4 @@ python -m moumou --plan --llm-transport stream --llm-reasoning-effort none --llm
 python -m moumou --plan --llm-transport stream --llm-transient-http-retries 2
 ```
 
-非零HTTP策略不能和Python旧 `max_attempts=2` 或 `retry_transport=True` 叠加；0保留旧路径及旧参数自身的约束。它与Worker重试不同，也不增加Tavily额度。计划、运行清单和sidecar记录选择、HTTP上限、真实发送尝试及退避结果，见[接口字段](INTERFACES.md#受限http重试与用量)。即使后一次请求成功，前面失败请求的用量仍未知，因此整调用返回 `usage_present=False`、`usage_raw={}`；成功attempt的已知usage留在sidecar。不能把最终成功请求或响应中保留的token数字当作整个调用账单，也不能把失败费用写为0。受限重试是显式容错配置，不是提供方可靠性或内容验收证明。
+非零HTTP策略不能和Python旧 `max_attempts=2` 或 `retry_transport=True` 叠加；0保留旧路径及旧参数自身的约束。它与Worker重试不同，也不增加搜索额度。计划、运行清单和sidecar记录选择、HTTP上限、真实发送尝试及退避结果，见[接口字段](INTERFACES.md#受限http重试与用量)。即使后一次请求成功，前面失败请求的用量仍未知，因此整调用返回 `usage_present=False`、`usage_raw={}`；成功attempt的已知usage留在sidecar。不能把最终成功请求或响应中保留的token数字当作整个调用账单，也不能把失败费用写为0。受限重试是显式容错配置，不是提供方可靠性或内容验收证明。

@@ -55,11 +55,12 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `DEEPSEEK_MODEL` | Model identifier supplied for your DeepSeek/HKGAI service |
 | `DEEPSEEK_BASE_URL` | Compatible service endpoint, including its required API prefix |
 | `DEEPSEEK_TIMEOUT_S` | Per-model-request timeout in seconds; default 180 |
-| `TAVILY_API_KEY` | Search credential for tasks that require live research |
+| `SERPAPI_API_KEY` | SerpApi credential for tasks that require live search |
 
-The `DEEPSEEK_*` names are also used with HKGAI. For the course HKGAI service,
-the public endpoint is `https://api1.hkgai.net/v1` and the configured model is
-`t2_hkgai-v3_fp8_1m_e7`. Put only your actual local credential in `.env`.
+The default HKGAI course gateway uses the `DEEPSEEK_*` variable names, the
+endpoint `https://api1.hkgai.net/v1`, and model `t2_hkgai-v3_fp8_1m_e7`. To
+use the official DeepSeek API, set `MOUMOU_LLM_PROFILE=deepseek` and fill in
+`DEEPSEEK_API_KEY_OFFICIAL`. Put your credentials in the local `.env`.
 Environment variables take precedence over `.env`. Keys and runtime artifacts
 remain outside Git.
 
@@ -215,7 +216,7 @@ distinguish that policy decision from a newly entered human answer.
 
 ## Search allowance and execution bounds
 
-`--search-requests 6` gives each scenario an initial allowance of six new Tavily
+`--search-requests 6` gives each scenario an initial allowance of six new SerpApi
 HTTP attempts, shared by its four members and both tasks. The full three-team
 suite therefore starts with 18. Cache hits and concurrent deduplication are
 reported separately. An explicit human answer `/grant-search N` to a question

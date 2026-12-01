@@ -716,7 +716,7 @@ async def test_cli_human_review_revise_runs_bounded_revision_and_approves(tmp_pa
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
     })
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
 
     args = cli.parse_args([
         "--tasks", str(source), "--scenario", case.id, "--out", str(destination),
@@ -778,13 +778,13 @@ async def test_web_worker_review_revise_runs_revision_loop(tmp_path, monkeypatch
     run_root = tmp_path / "web_run"
     run_root.mkdir()
     env_file = tmp_path / ".env"
-    env_file.write_text("DEEPSEEK_API_KEY_OFFICIAL=sk-test\n", encoding="utf-8")
+    monkeypatch.delenv("MOUMOU_LLM_PROFILE", raising=False)
+    env_file.write_text("DEEPSEEK_API_KEY=sk-test\n", encoding="utf-8")
     (run_root / "test.json").write_text(json.dumps({
         "status": "queued",
         "scenarios": [{
             "scenario_id": "scenario_1",
             "goal": "Write a brief note",
-            "llm_profile": "deepseek",
             "reasoning_effort": "low",
         }],
     }), encoding="utf-8")
@@ -1040,7 +1040,7 @@ async def test_cli_revise_allows_incremental_direct_patch_under_strict_team_poli
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
     })
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
 
     args = cli.parse_args([
         "--tasks", str(source), "--scenario", case.id, "--out", str(destination),
@@ -1284,7 +1284,7 @@ async def test_cross_task_qa_coverage_inherits_unchanged_prior_product_files(tmp
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
     })
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
 
     args = cli.parse_args([
         "--tasks", str(source), "--scenario", case.id, "--out", str(destination),

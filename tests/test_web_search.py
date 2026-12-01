@@ -22,28 +22,30 @@ def ctx(tmp_path):
 
 async def test_search_is_registered_and_key_missing_is_explicit(ctx, monkeypatch):
     assert "web_search" in {t.name for t in default_tools()}
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
     result = await search_tool().run({"query": "agents"}, ctx)
-    assert not result.ok and "TAVILY_API_KEY" in result.error
+    assert not result.ok and "SERPAPI_API_KEY" in result.error
 
 
 async def test_search_normalizes_structured_results(ctx):
     def respond(request):
-        assert str(request.url) == "https://api.tavily.com/search"
-        assert request.headers["Authorization"] == "Bearer test-key"
-        payload = json.loads(request.content)
-        assert payload["query"] == "agents" and payload["max_results"] == 2
+        assert request.method == "GET"
+        assert request.url.host == "serpapi.com" and request.url.path == "/search.json"
+        assert dict(request.url.params) == {
+            "engine": "google", "q": "agents", "api_key": "test-key",
+        }
         return httpx.Response(
             200,
             json={
-                "results": [
+                "search_metadata": {"status": "Success"},
+                "organic_results": [
                     {
                         "title": "A",
-                        "url": "https://example.org/a",
-                        "content": "snippet",
-                        "score": 0.9,
+                        "link": "https://example.org/a",
+                        "snippet": "snippet with test-key",
                     },
-                    {"title": "B", "url": "https://example.org/b", "content": "next", "score": 0.8},
+                    {"title": "B", "link": "https://example.org/b", "snippet": "next"},
+                    {"title": "C", "link": "https://example.org/c", "snippet": "extra"},
                 ]
             },
         )
@@ -51,9 +53,9 @@ async def test_search_normalizes_structured_results(ctx):
     result = await search_tool(api_key="test-key", transport=httpx.MockTransport(respond)).run(
         {"query": "agents", "max_results": 2}, ctx
     )
-    assert result.ok
+    assert result.ok and result.truncated
     assert json.loads(result.stdout) == [
-        {"title": "A", "url": "https://example.org/a", "snippet": "snippet"},
+        {"title": "A", "url": "https://example.org/a", "snippet": "snippet with [REDACTED]"},
         {"title": "B", "url": "https://example.org/b", "snippet": "next"},
     ]
 
@@ -84,8 +86,9 @@ async def test_search_large_snippets_stay_valid_json(ctx):
         lambda r: httpx.Response(
             200,
             json={
-                "results": [
-                    {"title": "中" * 1000, "url": "https://example.org", "content": "中" * 9000}
+                "search_metadata": {"status": "Success"},
+                "organic_results": [
+                    {"title": "中" * 1000, "link": "https://example.org", "snippet": "中" * 9000}
                     for _ in range(5)
                 ]
             },
@@ -98,7 +101,9 @@ async def test_search_large_snippets_stay_valid_json(ctx):
 
 
 async def test_search_empty_results_and_invalid_inputs(ctx):
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"results": []}))
+    transport = httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"search_metadata": {"status": "Success"}})
+    )
     tool = search_tool(api_key="k", transport=transport)
     result = await tool.run({"query": "q"}, ctx)
     assert result.ok and json.loads(result.stdout) == []

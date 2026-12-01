@@ -211,7 +211,7 @@ def test_model_secrets_and_unimplemented_parameters_are_rejected_before_output(r
 
 
 @pytest.mark.parametrize("capabilities", [{"web_search": "false"}, {"web_search": 1},
-                                          {"TAVILY_API_KEY": "private"}])
+                                          {"SERPAPI_API_KEY": "private"}])
 def test_capability_flags_are_not_a_secret_or_environment_container(repo, tmp_path, capabilities):
     with pytest.raises(ValueError, match="capabilities"):
         prepare(tmp_path / "freeze", capabilities=capabilities)

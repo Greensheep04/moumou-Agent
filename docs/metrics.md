@@ -150,7 +150,7 @@ hits, deduplication and denied requests. `search_scenario_cumulative` is a snaps
 of the shared scenario counter, not Task 2-only usage. Scenario search summaries
 retain request allowance, used/remaining quota and audit paths.
 
-The initial six fresh Tavily HTTP attempts are shared across all four members
+The initial six fresh SerpApi HTTP attempts are shared across all four members
 and both tasks of one scenario. Cache hits retain their original retrieval time;
 concurrent matching callers do not automatically create duplicate provider
 requests. A denied tool result is not an actual human question or grant. Extra

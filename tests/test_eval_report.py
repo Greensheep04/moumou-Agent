@@ -468,7 +468,7 @@ def test_cli_runs_synchronously_without_keys_client_or_event_loop(tmp_path, monk
     monkeypatch.setattr(LLMSettings, "from_env", forbidden)
     monkeypatch.setattr(asyncio, "run", forbidden)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
     root = write_batch(tmp_path / "run")
     assert report.main(["--run", str(root)]) == 0
     assert "report rebuilt" in capsys.readouterr().out

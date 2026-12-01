@@ -1,7 +1,7 @@
 # P1 外部服务验收
 
 > 本页保留外部服务检查方法及带日期的 P1 证据。当前候选验证见[性能报告](PERFORMANCE.md)。
-> 独立检查不进入正式场景的共享 Tavily 账本，实际运行需相应配置和授权。
+> 独立检查不进入正式场景的共享搜索账本，实际运行需相应配置和授权。
 
 ## 2026-11-05 历史范围
 
@@ -9,7 +9,7 @@
 
 ## 搜索
 
-在本地 .env 配置 TAVILY_API_KEY，或通过环境变量提供。在项目专用环境执行：
+在本地 .env 配置 SERPAPI_API_KEY，或通过环境变量提供。在项目专用环境执行：
 
 ```powershell
 python -m moumou.demo.p1_live --check search --query "multi-agent software engineering"

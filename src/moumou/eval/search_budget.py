@@ -189,7 +189,7 @@ class SearchBudgetTool:
             return self._finish(ToolResult(ok=False, error="invalid search arguments"),
                                 call_id=call_id, origin="invalid_arguments")
         cache_input = normalized
-        if isinstance(self.delegate, WebSearchTool) and self.delegate.provider != "tavily":
+        if isinstance(self.delegate, WebSearchTool):
             cache_input = dict(normalized, provider=self.delegate.provider)
         key = hashlib.sha256(json.dumps(cache_input, sort_keys=True,
                                        ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -272,7 +272,7 @@ class SearchBudgetTool:
             if isinstance(self.delegate, WebSearchTool):
                 inner = self.delegate.transport or httpx.AsyncHTTPTransport()
                 backend = WebSearchTool(
-                    api_key=self.delegate.api_key, provider=self.delegate.provider,
+                    api_key=self.delegate.api_key,
                     transport=_MeteredTransport(inner, started),
                 )
             else:

@@ -3,13 +3,12 @@
 import asyncio
 import json
 import os
+from contextlib import nullcontext
 
 import httpx
 
 from moumou.contracts import ToolResult
 from moumou.sandbox.output import json_output
-
-_KEY_ENV = {"tavily": "TAVILY_API_KEY", "serpapi": "SERPAPI_API_KEY"}
 
 
 class WebSearchTool:
@@ -17,6 +16,8 @@ class WebSearchTool:
     description = "Search the web and return JSON results with title, url and snippet."
     action_class = "network"
     timeout_s = 30.0
+    provider = "serpapi"
+    key_env = "SERPAPI_API_KEY"
     params_schema = {
         "type": "object",
         "properties": {
@@ -26,13 +27,7 @@ class WebSearchTool:
         "required": ["query"],
     }
 
-    def __init__(self, *, api_key=None, transport=None, provider=None):
-        if provider is None:
-            provider = os.getenv("MOUMOU_SEARCH_PROVIDER", "tavily")
-        self.provider = provider
-        if self.provider not in _KEY_ENV:
-            raise ValueError("MOUMOU_SEARCH_PROVIDER must be tavily or serpapi")
-        self.key_env = _KEY_ENV[self.provider]
+    def __init__(self, *, api_key=None, transport=None):
         self.api_key = api_key
         self.transport = transport
         self._client: httpx.AsyncClient | None = None
@@ -63,36 +58,14 @@ class WebSearchTool:
             key = self.api_key or ctx.env.get(self.key_env) or os.getenv(self.key_env)
             if not key:
                 return ToolResult(ok=False, error=f"{self.key_env} is not configured")
-            if self.provider == "serpapi":
-                method, endpoint = "GET", "https://serpapi.com/search.json"
-                options = {"params": {"engine": "google", "q": query, "api_key": key}}
-                result_field, url_field, snippet_field = "organic_results", "link", "snippet"
-            else:
-                method, endpoint = "POST", "https://api.tavily.com/search"
-                options = {
-                    "headers": {"Authorization": "Bearer " + key},
-                    "json": {
-                        "query": query,
-                        "max_results": count,
-                        "search_depth": "basic",
-                        "include_answer": False,
-                        "include_raw_content": False,
-                    },
-                }
-                result_field, url_field, snippet_field = "results", "url", "content"
-            if self.transport is not None:
-                async with httpx.AsyncClient(transport=self.transport, timeout=20) as client:
-                    async with client.stream(method, endpoint, **options) as response:
-                        if response.status_code != 200:
-                            return ToolResult(ok=False, error=f"search HTTP {response.status_code}")
-                        body = bytearray()
-                        async for chunk in response.aiter_bytes():
-                            if len(body) + len(chunk) > 2 * 1024 * 1024:
-                                return ToolResult(ok=False, error="search response exceeds 2 MiB")
-                            body.extend(chunk)
-            else:
-                client = self._shared_client()
-                async with client.stream(method, endpoint, **options) as response:
+            endpoint = "https://serpapi.com/search.json"
+            params = {"engine": "google", "q": query, "api_key": key}
+            client_context = (
+                httpx.AsyncClient(transport=self.transport, timeout=20)
+                if self.transport is not None else nullcontext(self._shared_client())
+            )
+            async with client_context as client:
+                async with client.stream("GET", endpoint, params=params) as response:
                     if response.status_code != 200:
                         return ToolResult(ok=False, error=f"search HTTP {response.status_code}")
                     body = bytearray()
@@ -103,15 +76,12 @@ class WebSearchTool:
             payload = json.loads(body)
             if not isinstance(payload, dict):
                 raise ValueError("invalid search response")
-            if self.provider == "serpapi":
-                metadata = payload.get("search_metadata")
-                if payload.get("error") or (
-                    not isinstance(metadata, dict) or metadata.get("status") != "Success"
-                ):
-                    return ToolResult(ok=False, error="SerpApi did not complete the search")
-                rows = payload.get(result_field, [])
-            else:
-                rows = payload.get(result_field)
+            metadata = payload.get("search_metadata")
+            if payload.get("error") or (
+                not isinstance(metadata, dict) or metadata.get("status") != "Success"
+            ):
+                return ToolResult(ok=False, error="SerpApi did not complete the search")
+            rows = payload.get("organic_results", [])
             if not isinstance(rows, list):
                 raise ValueError("invalid search results")
             items = []
@@ -122,14 +92,13 @@ class WebSearchTool:
                 item = {}
                 for field, source, limit in (
                     ("title", "title", 256),
-                    ("url", url_field, 1024),
-                    ("snippet", snippet_field, 1200),
+                    ("url", "link", 1024),
+                    ("snippet", "snippet", 1200),
                 ):
                     value = row.get(source, "")
                     if not isinstance(value, str):
                         raise ValueError("invalid search result field")
-                    if self.provider == "serpapi":
-                        value = value.replace(key, "[REDACTED]")
+                    value = value.replace(key, "[REDACTED]")
                     data = value.encode("utf-8")
                     truncated |= len(data) > limit
                     item[field] = data[:limit].decode("utf-8", "ignore")

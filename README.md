@@ -79,20 +79,17 @@ Copy-Item .env.example .env
 
 打开 `.env` 填入你的 API Key：
 
-- **使用官方 DeepSeek API（推荐默认）**：
+- **默认使用课程 HKGAI 网关**：
+  ```ini
+  DEEPSEEK_API_KEY=你的课程网关密钥
+  ```
+- **可选使用官方 DeepSeek API**：
   ```ini
   MOUMOU_LLM_PROFILE=deepseek
   DEEPSEEK_API_KEY_OFFICIAL=你的DeepSeek密钥
   MOUMOU_DEEPSEEK_REASONING_EFFORT=low
   ```
-- **使用其他兼容接口 / 课程网关**：
-  ```ini
-  MOUMOU_LLM_PROFILE=hkgai
-  DEEPSEEK_API_KEY=你的网关密钥
-  DEEPSEEK_MODEL=模型名称
-  DEEPSEEK_BASE_URL=接口地址
-  ```
-- **如需联网检索（可选）**：填入 `TAVILY_API_KEY`（或切换 `MOUMOU_SEARCH_PROVIDER=serpapi` 填入 `SERPAPI_API_KEY`）；纯本地任务可留空。
+- **如需联网检索**：填入 `SERPAPI_API_KEY` 启用 SerpApi 的 Google 搜索。纯本地任务可留空。
 
 ### 第 3 步：启动浏览器桌面工作台（GUI）
 

@@ -139,7 +139,7 @@ See [CONTEXT-MEMORY.en.md](CONTEXT-MEMORY.en.md) for admission and evolution.
 
 Tools pass through the Gate, which applies action-class approval policy and records
 structured results/spans. Formal evaluation also requires approval for Git staging and
-committing. Tavily search has a shared per-scenario allowance; school model access is
+committing. SerpApi search has a shared per-scenario allowance; school model access is
 accounted separately.
 
 Artifacts are explicit workspace-relative paths. Dependencies do not share whole

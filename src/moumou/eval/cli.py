@@ -25,6 +25,7 @@ from moumou.config import LLM_PROFILES, LLMSettings
 from moumou.contracts import Budget, ContextPolicy
 from moumou.orchestrator.timing import ROOT_CLOSEOUT_SECONDS, ExecutionClock, ExecutionDeadline
 from moumou.sandbox.workspace import workspace_sandbox_available
+from moumou.tools.search import WebSearchTool
 
 
 class _TaskIncomplete(Exception):
@@ -146,8 +147,8 @@ def parse_args(argv=None):
         "--llm-profile",
         default=None,
         choices=sorted(LLM_PROFILES),
-        help="model endpoint: 'deepseek' (official default) or 'hkgai' "
-             "(course gateway). Also settable via MOUMOU_LLM_PROFILE.",
+        help="model endpoint: 'hkgai' (default course gateway) or 'deepseek' "
+             "(official API). Also settable via MOUMOU_LLM_PROFILE.",
     )
     parser.add_argument(
         "--llm-transport", choices=("buffered", "stream"), default="buffered",
@@ -476,7 +477,7 @@ def _report(manifest):
         "",
         f"Status: {manifest['status']}",
         f"Dataset source: {manifest['dataset_kind']}",
-        f"Search provider: {manifest.get('search_provider', 'tavily')}",
+        f"Search provider: {manifest.get('search_provider', 'unrecorded')}",
         "Protocol: sequential team conversation scenarios.",
         "Agent completion, machine evidence and reviewed quality are reported separately.",
         "",
@@ -562,7 +563,6 @@ async def run_suite(args, scenarios):
     from moumou.orchestrator import Engine, Settings
     from moumou.tools import ToolRegistry, default_tools
     from moumou.tools.artifact_quote import VerifyArtifactQuoteTool
-    from moumou.tools.search import WebSearchTool
     from moumou.tools.source import ReadSourceTool, SourceHistoryTool
     from moumou.tools.source_audit import SourceAccessAuditTool
     from moumou.tools.source_quote import VerifySourceQuoteTool
@@ -599,15 +599,14 @@ async def run_suite(args, scenarios):
         raise ValueError("scenario timeout must be positive and finite")
     opening_context_options = _opening_context_options(args)
     settings = LLMSettings.from_env(profile=getattr(args, "llm_profile_name", args.llm_profile))
-    search_backend = WebSearchTool()
+    search_backend = WebSearchTool(api_key=os.getenv(WebSearchTool.key_env))
     settings.require_key()
-    search_backend.api_key = os.getenv(search_backend.key_env)
     root = (Path(args.out) if args.out else Path("runs/test") / uuid4().hex[:10]).resolve()
     if root.exists():
         raise ValueError("test needs a fresh output directory; existing sessions are preserved")
     root.mkdir(parents=True)
     secrets = tuple(value for value in (
-        settings.api_key, os.getenv("TAVILY_API_KEY"), os.getenv("SERPAPI_API_KEY"),
+        settings.api_key, search_backend.api_key, os.getenv("TAVILY_API_KEY"),
     ) if value)
     manifest = {
         "schema_version": 1,
@@ -1348,6 +1347,7 @@ def main(argv=None):
                         "task_budget": {"max_tokens": args.max_tokens, "max_steps": args.max_steps,
                                         "max_wall_s": args.task_timeout},
                         **_execution_policy(args.scenario_timeout),
+                        "search_provider": WebSearchTool.provider,
                         "search_requests_per_scenario": args.search_requests,
                         "planned_root_goals": sum(len(case.tasks) for case in scenarios),
                         "scenarios": [

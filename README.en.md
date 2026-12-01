@@ -79,20 +79,17 @@ Copy-Item .env.example .env
 
 Edit `.env` with your credentials:
 
-- **Official DeepSeek API (recommended default)**:
+- **HKGAI course gateway (default)**:
+  ```ini
+  DEEPSEEK_API_KEY=your-course-gateway-key
+  ```
+- **Official DeepSeek API (optional)**:
   ```ini
   MOUMOU_LLM_PROFILE=deepseek
   DEEPSEEK_API_KEY_OFFICIAL=your-deepseek-key
   MOUMOU_DEEPSEEK_REASONING_EFFORT=low
   ```
-- **Custom OpenAI-Compatible / Course Gateway**:
-  ```ini
-  MOUMOU_LLM_PROFILE=hkgai
-  DEEPSEEK_API_KEY=your-gateway-key
-  DEEPSEEK_MODEL=model-name
-  DEEPSEEK_BASE_URL=endpoint-url
-  ```
-- **Web Search (optional)**: Add `TAVILY_API_KEY` (or set `MOUMOU_SEARCH_PROVIDER=serpapi` with `SERPAPI_API_KEY`). Leave blank for offline tasks.
+- **Web search (optional)**. Set `SERPAPI_API_KEY` to enable Google Search through SerpApi. Leave it blank for offline tasks.
 
 ### Step 3: Launch the Browser Desktop Workbench (GUI)
 

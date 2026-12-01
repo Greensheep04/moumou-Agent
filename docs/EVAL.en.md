@@ -107,7 +107,7 @@ review overlay; the overlay does not resume execution or rewrite the original re
 ## Credentials, search and limits
 
 Use the course DeepSeek/HKGAI configuration and keep credentials in local `.env`;
-see [setup](SETUP.en.md). `TAVILY_API_KEY` is needed for live search. The initial
+see [setup](SETUP.en.md). `SERPAPI_API_KEY` is needed for live search. The initial
 `--search-requests 6` allowance covers both tasks and all four roles of one
 scenario. Cache hits, deduplicated callers and actual provider attempts have
 separate records. Additional search requires explicit human authorization.
@@ -462,7 +462,7 @@ python -m moumou --plan --llm-transport stream --llm-transient-http-retries 2
 
 Nonzero HTTP retry policy cannot combine with legacy Python `max_attempts=2` or
 `retry_transport=True`. Zero retains the old path and its existing parameter
-constraints. This is separate from Worker retry and adds no Tavily allowance.
+constraints. This is separate from Worker retry and adds no search allowance.
 Plans, manifests and the sidecar preserve selection, HTTP limits, actual request
 starts and backoff outcomes; see the [interface fields](INTERFACES.en.md#bounded-http-retries-and-usage).
 Even if a later request succeeds, preceding failed-request usage is unknown, so

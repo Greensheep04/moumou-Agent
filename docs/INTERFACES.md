@@ -359,7 +359,7 @@ manifest、任务结果和对话不构成跨文件事务。强制终止可能遗
 
 ### 搜索计量
 
-`SearchBudgetTool` 只包装注册的 P1 `web_search`，保留 Tool 契约。每场景初始六次 Tavily HTTP 新请求由四个角色、两题共享，另计工具调用、提供方尝试、缓存、去重和拒绝；缓存保留原检索时间。额外配额须有实际人类批准，按 `approval_id` 重放相同额度幂等，冲突复用拒绝。通用外部回调仍须自行按 request ID 幂等，不能宣称任何回调都恰好执行一次。
+`SearchBudgetTool` 只包装注册的 P1 `web_search`，保留 Tool 契约。每场景初始六次 SerpApi HTTP 新请求由四个角色、两题共享，另计工具调用、提供方尝试、缓存、去重和拒绝；缓存保留原检索时间。额外配额须有实际人类批准，按 `approval_id` 重放相同额度幂等，冲突复用拒绝。通用外部回调仍须自行按 request ID 幂等，不能宣称任何回调都恰好执行一次。
 
 搜索拒绝本身不证明向人提问或获得批准。学校模型额度与搜索计数分别处理。
 
@@ -456,7 +456,7 @@ def human_exchanges(node, *, require_answered=True) -> list[dict]
 
 `tools.source_quote.VerifySourceQuoteTool(store, *, workspaces=None)` 注册为 `verify_source_quote`，操作类别为 `fs_read`。可信操作员可在构造时提供实际路径集合，或注册工具、完成 `configure_team` 后调用一次 `bind_workspaces(team.workspaces.values())`，然后才提交任务。绑定只接受精确、规范且无 alias 的角色路径；不猜目录前缀，适用于 LocalDirs 与受管 Git 工作树。未绑定、其它路径和重复绑定拒绝。模型参数不能修改绑定或选择来源库。
 
-参数仅为小写完整 SHA-256 `metadata_sha256`、非空 `quote` 和可选 `mode`（默认 `exact`，或 `collapse_whitespace`）。引文最多 4096 个 Unicode 码点且 UTF-8 不超过 16384 字节；自贴原文、path、namespace 等额外参数拒绝。工具调用当前库的 `document_version` 校验元数据、索引及 raw/text 哈希，要求来源已登记；不读取最新缓存指针，不发 HTTP、不搜索、不记录新的读取事件，也不消耗 Tavily 次数。
+参数仅为小写完整 SHA-256 `metadata_sha256`、非空 `quote` 和可选 `mode`（默认 `exact`，或 `collapse_whitespace`）。引文最多 4096 个 Unicode 码点且 UTF-8 不超过 16384 字节；自贴原文、path、namespace 等额外参数拒绝。工具调用当前库的 `document_version` 校验元数据、索引及 raw/text 哈希，要求来源已登记；不读取最新缓存指针，不发 HTTP、不搜索、不记录新的读取事件，也不消耗搜索次数。
 
 | `status` | `ToolResult.ok` | `lexical_match` | 含义 |
 | --- | --- | --- | --- |

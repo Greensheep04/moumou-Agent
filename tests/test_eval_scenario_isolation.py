@@ -35,7 +35,7 @@ def setup_suite(tmp_path, monkeypatch):
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
     })
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
 
     def forbidden(*args, **kwargs):
         raise AssertionError("offline scenario regression attempted real HTTP")
