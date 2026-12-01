@@ -815,6 +815,7 @@ details[open] > summary .chevron { transform: rotate(90deg); }
   border: 1px solid var(--border); border-radius: 8px;
   background: var(--bg-canvas); resize: vertical; font-size: 13.5px;
 }
+.question-error { font-size: 13px; color: var(--status-error); margin: 0 0 8px; }
 .question-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* Elevated Unified Composer */

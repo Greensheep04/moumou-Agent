@@ -59,6 +59,9 @@ const state = {
   focusTask: null,
   composerMode: "followup",
   previewState: null,
+  serverError: "",
+  localError: "",
+  dismissedServerError: "",
 };
 
 const activeOperations = new Map();
@@ -179,9 +182,38 @@ async function api(url, data) {
   return result;
 }
 
-function setError(message = "") {
+function syncErrorBanner() {
+  const visibleServer = state.serverError && state.serverError !== state.dismissedServerError
+    ? state.serverError
+    : "";
+  const message = state.localError || visibleServer;
   $("error-text").textContent = message;
   $("error").hidden = !message;
+}
+
+function setError(message = "") {
+  state.localError = message || "";
+  syncErrorBanner();
+}
+
+function setServerError(message = "") {
+  const next = message || "";
+  if (next !== state.serverError) {
+    state.serverError = next;
+    if (!next || next !== state.dismissedServerError) {
+      state.dismissedServerError = "";
+    }
+  }
+  syncErrorBanner();
+}
+
+function dismissError() {
+  if (state.localError) {
+    state.localError = "";
+  } else if (state.serverError) {
+    state.dismissedServerError = state.serverError;
+  }
+  syncErrorBanner();
 }
 
 /* ======================== Safe Zero-Dependency Markdown Renderer ======================== */
@@ -366,6 +398,7 @@ function resetRun(id, scenario = "") {
     lastDetailKey: "", lastWorkspaceOwners: "", lastResultsKey: "", lastPhasesKey: "",
     workspace: null, path: "", activeTrail: null, trails: [], lastProgress: "",
     stopRequested: false, focusTask: null, composerMode: "followup",
+    serverError: "", localError: "", dismissedServerError: "",
   });
   state.events.clear();
   state.eventsByTask.clear();
@@ -946,8 +979,8 @@ function render(snapshot) {
     }));
   }
 
-  // Auto-clear stale error banner when snapshot is clean!
-  setError(snapshot.error || "");
+  // Only update serverError from snapshot; preserve localError across SSE pushes
+  setServerError(snapshot.error || "");
 
   renderPending(snapshot.pending);
   renderDetail();
@@ -1019,6 +1052,16 @@ function questionCard(item) {
   const hasOptions = request.kind === "question" && (request.options || []).length > 0;
   const draftKey = state.id + ":" + request.id;
   const noteKey = draftKey + ":note";
+  const errEl = node("p", "", "question-error");
+  const errId = "q-err-" + String(request.id || Math.random().toString(36).slice(2)).replace(/[^a-zA-Z0-9_-]/g, "_");
+  errEl.id = errId;
+  errEl.setAttribute("role", "alert");
+  errEl.hidden = true;
+  function showCardError(msg = "") {
+    errEl.textContent = msg;
+    errEl.hidden = !msg;
+  }
+
   if (hasOptions) {
     const optList = node("div", undefined, "option-list");
     for (const option of request.options) {
@@ -1026,7 +1069,10 @@ function questionCard(item) {
       const radio = node("input");
       Object.assign(radio, {type: "radio", name: "choice", value: option});
       radio.checked = state.drafts.get(draftKey) === option;
-      radio.addEventListener("change", () => state.drafts.set(draftKey, option));
+      radio.addEventListener("change", () => {
+        state.drafts.set(draftKey, option);
+        showCardError("");
+      });
       label.append(radio, node("span", option));
       optList.append(label);
     }
@@ -1040,10 +1086,14 @@ function questionCard(item) {
     ? "补充约束或直接输入自定义答复（可选，将与所选项一并发送）"
     : (request.kind === "question" ? "输入你的答复，支持多段文字" : "备注说明（选择「打回修改」时请写明具体修改要求）");
   input.setAttribute("aria-label", input.placeholder);
+  input.setAttribute("aria-describedby", errId);
   const textKey = hasOptions ? noteKey : draftKey;
   input.value = state.drafts.get(textKey) || "";
-  input.addEventListener("input", () => state.drafts.set(textKey, input.value));
-  form.append(input);
+  input.addEventListener("input", () => {
+    state.drafts.set(textKey, input.value);
+    showCardError("");
+  });
+  form.append(input, errEl);
 
   const actions = node("div", undefined, "question-actions");
   const canRevise = request.kind === "review" && (request.options || []).includes("revise");
@@ -1066,15 +1116,16 @@ function questionCard(item) {
     const note = input.value.trim();
     const text = hasOptions ? (chosen && note ? `${chosen}\n${note}` : (chosen || note)) : input.value;
     if (request.kind === "question" && !String(text || "").trim()) {
-      setError("请选择一个选项，或在输入框填写自定义答复。");
+      showCardError("请选择一个选项，或在输入框填写自定义答复。");
       input.focus();
       return;
     }
     if (decision === "revise" && !note) {
-      setError("打回修改前，请先在备注框写明需要补充或修改的具体要求。");
+      showCardError("打回修改前，请先在备注框写明需要补充或修改的具体要求。");
       input.focus();
       return;
     }
+    showCardError("");
     const revision = browserRequest;
     const allBtns = [...form.querySelectorAll("button")];
     allBtns.forEach((b) => { b.disabled = true; });
@@ -1090,9 +1141,8 @@ function questionCard(item) {
         state.staged.add(request.id);
         form.replaceChildren(node("p", "答复已提交，正在通知代理继续执行…", "question-context"));
       }
-      setError();
     } catch (failure) {
-      if (revision === browserRequest) setError(failure.message);
+      if (revision === browserRequest) showCardError(failure.message);
       allBtns.forEach((b) => { b.disabled = false; });
     }
   });
@@ -1515,7 +1565,7 @@ $("toggle-right").addEventListener("click", () => {
   applyLayoutCollapse();
 });
 
-$("error-dismiss").addEventListener("click", () => setError(""));
+$("error-dismiss").addEventListener("click", dismissError);
 $("clear-focus").addEventListener("click", () => setFocusTask(null));
 
 $("preview-close").addEventListener("click", closePreviewModal);
