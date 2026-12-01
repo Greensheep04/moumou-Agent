@@ -49,9 +49,11 @@ const state = {
   consumed: new Set(),
   pendingKey: "",
   lastDetailKey: "",
+  lastAgentsStructKey: "",
   lastWorkspaceOwners: "",
   lastResultsKey: "",
   lastPhasesKey: "",
+  uiOpen: new Map(),
   activeTrail: null,
   trails: [],
   lastProgress: "",
@@ -395,11 +397,12 @@ function resetRun(id, scenario = "") {
   browserRequest++;
   Object.assign(state, {
     id, scenario, stream: null, snapshot: null, pendingKey: "",
-    lastDetailKey: "", lastWorkspaceOwners: "", lastResultsKey: "", lastPhasesKey: "",
+    lastDetailKey: "", lastAgentsStructKey: "", lastWorkspaceOwners: "", lastResultsKey: "", lastPhasesKey: "",
     workspace: null, path: "", activeTrail: null, trails: [], lastProgress: "",
     stopRequested: false, focusTask: null, composerMode: "followup",
     serverError: "", localError: "", dismissedServerError: "",
   });
+  state.uiOpen.clear();
   state.events.clear();
   state.eventsByTask.clear();
   state.liveTurns.clear();
@@ -892,7 +895,7 @@ function setFocusTask(taskId) {
     const tid = el.dataset.task;
     el.hidden = Boolean(focused && tid && tid !== focused);
   }
-  renderDetail(true);
+  renderDetail(false);
 }
 
 /* ======================== Main Render Loop ======================== */
@@ -1169,10 +1172,156 @@ function subagentLiveLine(task) {
   return statusText(task.status);
 }
 
+function getUiOpen(key, defaultOpen) {
+  if (state.uiOpen.has(key)) return state.uiOpen.get(key);
+  const val = Boolean(defaultOpen);
+  state.uiOpen.set(key, val);
+  return val;
+}
+
+function buildSubagentCard(task) {
+  const openKey = "agent:" + task.id;
+  const isOpen = getUiOpen(openKey, task.status === "RUNNING");
+  const card = node(
+    "div",
+    undefined,
+    "subagent-card"
+      + (task.parent ? " child" : "")
+      + (isOpen ? " is-open" : ""),
+  );
+  card.dataset.task = task.id;
+
+  const summary = node("button", undefined, "subagent-summary");
+  summary.type = "button";
+  summary.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  const top = node("div", undefined, "subagent-top");
+  const idWrap = node("div", undefined, "subagent-id");
+  const chev = chevronSvg();
+  chev.classList.add("subagent-chevron");
+  const dot = node("span", "", "status-dot");
+  const roleEl = node("span", roleLabel(task.role, task.id), "subagent-role");
+  const taskIdEl = node("span", task.id, "subagent-task-id");
+  idWrap.append(chev, dot, roleEl, taskIdEl);
+  const stateEl = node("span", "", "subagent-state");
+  top.append(idWrap, stateEl);
+
+  const stats = node("div", undefined, "subagent-stats");
+  const liveLine = node("div", "", "subagent-live-line");
+  summary.append(top, stats, liveLine);
+  summary.addEventListener("click", () => {
+    const nextOpen = card.classList.toggle("is-open");
+    summary.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+    state.uiOpen.set(openKey, nextOpen);
+  });
+
+  const drawer = node("div", undefined, "subagent-drawer");
+  const drawerInner = node("div", undefined, "subagent-drawer-inner");
+  const body = node("div", undefined, "subagent-body");
+  const actionBar = node("div", undefined, "subagent-actions");
+  const focusBtn = button("聚焦此代理", () => setFocusTask(task.id), "subagent-action");
+  const wsBtn = button("查看工作区", () => {
+    state.workspace = task.id;
+    state.path = "";
+    switchTab("workspace");
+  }, "subagent-action");
+  actionBar.append(focusBtn, wsBtn);
+  body.append(actionBar);
+
+  const miniWrap = node("div", undefined, "subagent-trace-mini");
+  miniWrap.hidden = true;
+  body.append(miniWrap);
+
+  const extraWrap = node("div", undefined, "subagent-extra");
+  extraWrap.hidden = true;
+  body.append(extraWrap);
+
+  const promptKey = "prompt:" + task.id;
+  const promptDetails = node("details", undefined, "subagent-prompt-box");
+  promptDetails.open = getUiOpen(promptKey, false);
+  promptDetails.addEventListener("toggle", () => {
+    state.uiOpen.set(promptKey, promptDetails.open);
+  });
+  const promptText = node("div", task.goal || "", "subagent-prompt-text");
+  promptDetails.append(node("summary", "查看原始任务指令"), promptText);
+  body.append(promptDetails);
+
+  drawerInner.append(body);
+  drawer.append(drawerInner);
+  card.append(summary, drawer);
+  card._refs = {dot, roleEl, stateEl, stats, liveLine, focusBtn, wsBtn, miniWrap, extraWrap, promptText};
+  patchSubagentCard(card, task);
+  return card;
+}
+
+function patchSubagentCard(card, task) {
+  const refs = card._refs;
+  if (!refs) return;
+  const tone = statusTone(task.status);
+  const focused = state.focusTask === task.id;
+  card.classList.toggle("running", task.status === "RUNNING");
+  card.classList.toggle("focused", focused);
+
+  refs.dot.className = "status-dot " + tone;
+  refs.roleEl.textContent = roleLabel(task.role, task.id);
+  refs.stateEl.textContent = statusText(task.status);
+  refs.stateEl.className = "subagent-state " + tone;
+
+  const statItems = [];
+  if (task.llm_calls) statItems.push(`思考 ${task.llm_calls} 步`);
+  if (task.tool_calls) statItems.push(`工具 ${task.tool_calls} 次`);
+  if (task.elapsed_s !== null && task.elapsed_s !== undefined) statItems.push(formatDuration(task.elapsed_s));
+  if (task.files_count) statItems.push(`${task.files_count} 文件`);
+  if (!statItems.length) statItems.push(formatTime(task.updated_at) || "就绪");
+  const statsSig = statItems.join("|");
+  if (refs.stats.dataset.sig !== statsSig) {
+    refs.stats.dataset.sig = statsSig;
+    refs.stats.replaceChildren(...statItems.map((s) => node("span", s)));
+  }
+
+  const liveText = subagentLiveLine(task);
+  if (refs.liveLine.textContent !== liveText) {
+    refs.liveLine.textContent = liveText;
+    refs.liveLine.title = liveText;
+  }
+
+  refs.focusBtn.textContent = focused ? "取消聚焦" : "聚焦此代理";
+  refs.focusBtn.classList.toggle("active", focused);
+  refs.wsBtn.hidden = !task.workspace;
+
+  const miniEvents = state.eventsByTask.get(task.id) || [];
+  const recentMini = miniEvents.slice(-6);
+  const miniSig = JSON.stringify(recentMini);
+  if (refs.miniWrap.dataset.sig !== miniSig) {
+    const wasAtBottom = (refs.miniWrap.scrollHeight - refs.miniWrap.scrollTop - refs.miniWrap.clientHeight) < 8;
+    const prevScrollTop = refs.miniWrap.scrollTop;
+    refs.miniWrap.dataset.sig = miniSig;
+    refs.miniWrap.hidden = !recentMini.length;
+    refs.miniWrap.replaceChildren(...recentMini.map((line) => node("div", line, "mini-event")));
+    refs.miniWrap.scrollTop = wasAtBottom ? refs.miniWrap.scrollHeight : prevScrollTop;
+  }
+
+  const extraItems = [];
+  if (task.result_summary) extraItems.push(["mini-event", `交付摘要：${task.result_summary}`]);
+  if (task.blocker) extraItems.push(["mini-event", `阻塞原因：${task.blocker.reason || ""}`]);
+  if (task.error) extraItems.push(["mini-event", `错误信息：${String(task.error).slice(0, 240)}`]);
+  if (task.deps?.length) extraItems.push(["subagent-stats", `依赖节点：${task.deps.join(", ")}`]);
+  const extraSig = JSON.stringify(extraItems);
+  if (refs.extraWrap.dataset.sig !== extraSig) {
+    refs.extraWrap.dataset.sig = extraSig;
+    refs.extraWrap.hidden = !extraItems.length;
+    refs.extraWrap.replaceChildren(...extraItems.map(([cls, text]) => node("div", text, cls)));
+  }
+
+  if (refs.promptText.textContent !== (task.goal || "")) {
+    refs.promptText.textContent = task.goal || "";
+  }
+}
+
 function renderDetail(force = false) {
   const detail = $("detail-body");
   const snapshot = state.snapshot;
   if (!snapshot) {
+    state.lastAgentsStructKey = "";
     const empty = node("div", undefined, "empty-state");
     empty.append(
       node("strong", "尚未选中运行"),
@@ -1189,8 +1338,9 @@ function renderDetail(force = false) {
     ? (runningCount ? `${runningCount} 运行中 · ${doneCount}/${tasks.length}` : `${doneCount}/${tasks.length} 已完成`)
     : "";
 
-  // Workspace tab: ONLY rebuild dropdown/list when owner list changes (fixes 0.65s flicker!)
+  // Workspace tab: ONLY rebuild dropdown/list when owner list changes
   if (state.tab === "workspace") {
+    state.lastAgentsStructKey = "";
     const owners = tasks.filter((t) => t.workspace);
     const ownerKey = JSON.stringify(owners.map((t) => [t.id, t.role]));
     if (!force && state.lastWorkspaceOwners === ownerKey && $("file-list")) return;
@@ -1221,133 +1371,48 @@ function renderDetail(force = false) {
     return;
   }
 
-  const key = JSON.stringify([state.tab, state.focusTask, tasks, snapshot.publications]);
-  if (!force && state.lastDetailKey === key) return;
-  state.lastDetailKey = key;
-
   if (state.tab === "agents") {
     if (!tasks.length) {
+      state.lastAgentsStructKey = "";
+      state.lastDetailKey = "agents:empty";
       const empty = node("div", undefined, "empty-state");
       empty.append(node("strong", "等待任务拆解"), node("span", "主代理分析完目标后，各专职子代理将出现在这里。"));
       detail.replaceChildren(empty);
       return;
     }
-    const opened = new Set([...detail.querySelectorAll(".subagent-card.is-open")].map((el) => el.dataset.task));
-    const phases = [...new Set(tasks.map((t) => t.phase || "task_1"))];
-    const multiPhase = phases.length > 1;
-    const frag = document.createDocumentFragment();
-
-    for (const phase of phases) {
-      if (multiPhase) {
-        const num = phase.replace("task_", "");
-        frag.append(node("div", `第 ${num} 轮任务 · ${phase.toUpperCase()}`, "phase-group-label"));
+    const structKey = JSON.stringify(tasks.map((t) => [t.id, t.parent || "", t.phase || "task_1"]));
+    if (force || state.lastAgentsStructKey !== structKey || !detail.querySelector(".subagent-card")) {
+      state.lastAgentsStructKey = structKey;
+      const phases = [...new Set(tasks.map((t) => t.phase || "task_1"))];
+      const multiPhase = phases.length > 1;
+      const frag = document.createDocumentFragment();
+      for (const phase of phases) {
+        if (multiPhase) {
+          const num = phase.replace("task_", "");
+          frag.append(node("div", `第 ${num} 轮`, "phase-group-label"));
+        }
+        for (const task of tasks.filter((t) => (t.phase || "task_1") === phase)) {
+          frag.append(buildSubagentCard(task));
+        }
       }
-      for (const task of tasks.filter((t) => (t.phase || "task_1") === phase)) {
-        const tone = statusTone(task.status);
-        const isOpen = opened.has(task.id) || task.status === "RUNNING";
-        const card = node(
-          "div",
-          undefined,
-          "subagent-card"
-            + (task.parent ? " child" : "")
-            + (task.status === "RUNNING" ? " running" : "")
-            + (state.focusTask === task.id ? " focused" : "")
-            + (isOpen ? " is-open" : ""),
-        );
-        card.dataset.task = task.id;
-
-        const summary = node("button", undefined, "subagent-summary");
-        summary.type = "button";
-        summary.setAttribute("aria-expanded", isOpen ? "true" : "false");
-        const top = node("div", undefined, "subagent-top");
-        const idWrap = node("div", undefined, "subagent-id");
-        const chev = chevronSvg();
-        chev.classList.add("subagent-chevron");
-        idWrap.append(
-          chev,
-          node("span", "", "status-dot " + tone),
-          node("span", roleLabel(task.role, task.id), "subagent-role"),
-          node("span", task.id, "subagent-task-id"),
-        );
-        top.append(idWrap, node("span", statusText(task.status), "subagent-state " + tone));
-
-        const stats = node("div", undefined, "subagent-stats");
-        const statItems = [];
-        if (task.llm_calls) statItems.push(`思考 ${task.llm_calls} 步`);
-        if (task.tool_calls) statItems.push(`工具 ${task.tool_calls} 次`);
-        if (task.elapsed_s !== null && task.elapsed_s !== undefined) statItems.push(formatDuration(task.elapsed_s));
-        if (task.files_count) statItems.push(`${task.files_count} 文件`);
-        if (!statItems.length) statItems.push(formatTime(task.updated_at) || "就绪");
-        for (const s of statItems) stats.append(node("span", s));
-
-        const liveLine = node("div", subagentLiveLine(task), "subagent-live-line");
-        liveLine.title = liveLine.textContent;
-        summary.append(top, stats, liveLine);
-        summary.addEventListener("click", () => {
-          const nextOpen = card.classList.toggle("is-open");
-          summary.setAttribute("aria-expanded", nextOpen ? "true" : "false");
-        });
-
-        const drawer = node("div", undefined, "subagent-drawer");
-        const drawerInner = node("div", undefined, "subagent-drawer-inner");
-        const body = node("div", undefined, "subagent-body");
-        const actionBar = node("div", undefined, "subagent-actions");
-        const focusBtn = button(
-          state.focusTask === task.id ? "取消聚焦" : "聚焦此代理",
-          () => setFocusTask(task.id),
-          "subagent-action" + (state.focusTask === task.id ? " active" : ""),
-        );
-        actionBar.append(focusBtn);
-        if (task.workspace) {
-          actionBar.append(button("查看工作区", () => {
-            state.workspace = task.id;
-            state.path = "";
-            switchTab("workspace");
-          }, "subagent-action"));
-        }
-        body.append(actionBar);
-
-        const miniEvents = state.eventsByTask.get(task.id) || [];
-        if (miniEvents.length) {
-          const miniWrap = node("div", undefined, "subagent-trace-mini");
-          for (const line of miniEvents.slice(-6)) {
-            miniWrap.append(node("div", line, "mini-event"));
-          }
-          body.append(miniWrap);
-        }
-
-        if (task.result_summary) {
-          body.append(node("div", `交付摘要：${task.result_summary}`, "mini-event"));
-        }
-        if (task.blocker) {
-          body.append(node("div", `阻塞原因：${task.blocker.reason || ""}`, "mini-event"));
-        }
-        if (task.error) {
-          body.append(node("div", `错误信息：${String(task.error).slice(0, 240)}`, "mini-event"));
-        }
-        if (task.deps?.length) {
-          body.append(node("div", `依赖节点：${task.deps.join(", ")}`, "subagent-stats"));
-        }
-
-        const promptDetails = node("details", undefined, "subagent-prompt-box");
-        promptDetails.append(
-          node("summary", "查看原始任务指令"),
-          node("div", task.goal, "subagent-prompt-text"),
-        );
-        body.append(promptDetails);
-
-        drawerInner.append(body);
-        drawer.append(drawerInner);
-        card.append(summary, drawer);
-        frag.append(card);
+      detail.replaceChildren(frag);
+    } else {
+      for (const task of tasks) {
+        const card = detail.querySelector(`.subagent-card[data-task="${CSS.escape(task.id)}"]`);
+        if (card) patchSubagentCard(card, task);
       }
     }
-    detail.replaceChildren(frag);
+    state.lastDetailKey = "agents:" + structKey;
     return;
   }
 
-  // Deliverables tab: preview modal + direct download!
+  // Deliverables tab: key depends ONLY on publications (not tasks)
+  state.lastAgentsStructKey = "";
   const pubs = snapshot.publications || [];
+  const delivKey = JSON.stringify(["deliveries", pubs]);
+  if (!force && state.lastDetailKey === delivKey) return;
+  state.lastDetailKey = delivKey;
+
   if (!pubs.length) {
     const empty = node("div", undefined, "empty-state");
     empty.append(node("strong", "等待文件发布"), node("span", "各代理通过验收并发布文件后，可在此在线宽屏预览或下载。"));
@@ -1355,8 +1420,12 @@ function renderDetail(force = false) {
     return;
   }
   detail.replaceChildren(...pubs.map((pub) => {
+    const pubKey = `pub:${pub.task}:${pub.version.slice(0, 8)}`;
     const block = node("details", undefined, "delivery-group");
-    block.open = /^t\d+$/.test(pub.task);
+    block.open = getUiOpen(pubKey, /^t\d+$/.test(pub.task));
+    block.addEventListener("toggle", () => {
+      state.uiOpen.set(pubKey, block.open);
+    });
     const summary = node("summary");
     const left = node("span");
     left.append(chevronSvg(), node("span", ` ${pub.task} (${pub.files.length} 文件)`));

@@ -1084,6 +1084,7 @@ details[open] > summary .chevron { transform: rotate(90deg); }
   display: flex; flex-direction: column; gap: 4px;
   max-height: 180px; overflow-y: auto;
 }
+.subagent-extra { display: flex; flex-direction: column; gap: 4px; }
 .mini-event {
   padding: 4px 7px; border-radius: 6px; background: var(--bg-elevated);
   border: 1px solid var(--border); font-size: 11.5px; color: var(--ink-secondary);
