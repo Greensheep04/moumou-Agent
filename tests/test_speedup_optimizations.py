@@ -1666,3 +1666,42 @@ def test_delivery_quality_resolves_workspace_relative_prose_references_in_subdir
     (tmp_path / "docs" / "LAUNCH.md").write_text("See `secrets/.env.txt`.\n", encoding="utf-8")
     with pytest.raises(DeliveryQualityError, match="private_reference"):
         validate_delivery(root, tmp_path, TaskResult(files=["docs/LAUNCH.md"]))
+
+
+def test_delegation_rejects_contradictory_file_acceptance_checks(tmp_path):
+    """Delegation.validate rejects subtasks that require and forbid the same normalized path."""
+    from moumou.orchestrator.delegation import DelegationError
+
+    with Engine(
+        FakeLLM(lambda _m, _t: LLMResponse(content="ok")),
+        settings=Settings(root=tmp_path, memory_enabled=False, role_review_enabled=False),
+    ) as engine:
+        parent = engine.submit("Parent task")
+        with pytest.raises(DelegationError, match="contradictory acceptance"):
+            engine.delegation.apply(parent, {
+                "roles": [{"name": "qa", "title": "QA", "description": "Tests software.", "reason": "Verify deliverables."}],
+                "subtasks": [{
+                    "key": "qa_task",
+                    "role": "qa",
+                    "goal": "Run QA checks.",
+                    "acceptance": [
+                        {"kind": "file_contains", "target": "./qa/report.md", "expect": "PASS"},
+                        {"kind": "file_not_exists", "target": "qa/report.md"},
+                    ],
+                }],
+            })
+
+        # Distinct paths pass cleanly
+        created = engine.delegation.apply(parent, {
+            "roles": [{"name": "qa", "title": "QA", "description": "Tests software.", "reason": "Verify deliverables."}],
+            "subtasks": [{
+                "key": "qa_ok",
+                "role": "qa",
+                "goal": "Run QA checks.",
+                "acceptance": [
+                    {"kind": "file_contains", "target": "qa/report.md", "expect": "PASS"},
+                    {"kind": "file_not_exists", "target": "qa/fail.flag"},
+                ],
+            }],
+        })
+        assert len(created) == 1

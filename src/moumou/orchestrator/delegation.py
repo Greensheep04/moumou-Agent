@@ -7,6 +7,7 @@ checked here, in code, before a single child is created.
 
 from __future__ import annotations
 
+import posixpath
 from collections import deque
 from graphlib import CycleError, TopologicalSorter
 
@@ -193,11 +194,29 @@ class Delegation:
                 raise DelegationError(f"subtask {s.key!r} depends on unknown keys {unknown}{hint}")
             if s.key in s.deps:
                 raise DelegationError(f"subtask {s.key!r} depends on itself")
+            required_files: set[str] = set()
+            forbidden_files: set[str] = set()
             for index, check in enumerate(s.acceptance, 1):
                 try:
                     validate_check(check)
                 except ValueError as exc:
                     raise DelegationError(f"{s.key} acceptance check {index}: {exc}") from exc
+                if check.kind in {"file_exists", "file_contains", "json_key", "file_not_exists"}:
+                    raw = (
+                        check.target.split(":", 1)[0]
+                        if check.kind == "json_key"
+                        else check.target
+                    )
+                    norm = posixpath.normpath(raw.replace("\\", "/")).lstrip("./")
+                    if check.kind == "file_not_exists":
+                        forbidden_files.add(norm)
+                    else:
+                        required_files.add(norm)
+            if conflicts := sorted(required_files & forbidden_files):
+                raise DelegationError(
+                    f"subtask {s.key!r} has contradictory acceptance checks requiring and "
+                    f"forbidding the same file(s): {conflicts}"
+                )
 
         ids = self.child_ids(parent, plan)
         redirect = {spec.replaces: ids[spec.key] for spec in plan.subtasks if spec.replaces}
