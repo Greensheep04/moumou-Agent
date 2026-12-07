@@ -120,7 +120,7 @@ class ReadSourceTool:
 
     def __init__(self, store, *, transport=None, resolver=None, dns_transport=None,
                  max_bytes=1024 * 1024,
-                 request_timeout_s=15.0, max_redirects=3, cache_ttl_s=900.0):
+                 request_timeout_s=8.0, max_redirects=3, cache_ttl_s=900.0):
         self.store, self.transport, self.resolver = store, transport, resolver
         self.dns_transport = dns_transport
         if type(max_bytes) is not int or not 1 <= max_bytes <= 2 * 1024 * 1024:
@@ -237,9 +237,9 @@ class ReadSourceTool:
         current = original
         network_provenance = []
         source_timeout = httpx.Timeout(
-            connect=min(4.0, self.request_timeout_s),
-            read=min(10.0, self.request_timeout_s),
-            write=min(10.0, self.request_timeout_s),
+            connect=min(3.0, self.request_timeout_s),
+            read=min(6.0, self.request_timeout_s),
+            write=min(5.0, self.request_timeout_s),
             pool=5.0,
         )
         async with httpx.AsyncClient(transport=self.transport, timeout=source_timeout,
