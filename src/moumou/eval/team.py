@@ -610,6 +610,11 @@ class TeamContextBuilder(ContextBuilder):
                     "weekend rules when unknown. In a dashboard assignment, require QA to "
                     "recompute usage from valid bookings in a future date range using the agreed "
                     "rules.\n"
+                    "Fast closeout (<= 3 turns): once dev, qa, and release have passed acceptance, "
+                    "do NOT run new servers, pytest, or long run_python scripts at closeout — dev "
+                    "and QA acceptance checks already verified the app. Call check_delivery once "
+                    "with all dev product files, QA report, and release docs (fixing any link "
+                    "issue in 1 patch), then call submit_result immediately.\n"
                 )
                 if node.id == "t1":
                     system += (
@@ -629,8 +634,13 @@ class TeamContextBuilder(ContextBuilder):
                     if prior_files else ""
                 )
                 system += (
-                    f"Assign {previous} as a direct dependency to any specialist who needs "
-                    f"the prior accepted deliverable.{file_hint} Carry the confirmed requirements forward.\n"
+                    f"CRITICAL (follow-up task inheritance): Specialists start in a BLANK workspace "
+                    f"and do NOT inherit the leader's workspace. For ANY specialist modifying or "
+                    f"extending prior files, you MUST include \"{previous}\" in its subtask deps "
+                    f"(e.g., deps: [\"{previous}\"] for dev/research/reporter); otherwise it will "
+                    f"fail with missing_base_dependency. Assign {previous} as a direct dependency to "
+                    f"any specialist who needs the prior accepted deliverable.{file_hint} Carry the "
+                    "confirmed requirements forward.\n"
                 )
         if self.minimum_specialists and not self.required_delivery_roles and role.name == self.scenario.leader:
             role_names = [r.name for r in self.scenario.roles if r.name != self.scenario.leader]
@@ -675,6 +685,9 @@ class TeamContextBuilder(ContextBuilder):
             )
         if self.required_delivery_roles and role.name == "dev":
             system += (
+                "If extending a prior task's codebase and the existing files are absent from your "
+                "workspace on step 1, do NOT rebuild from scratch — immediately call "
+                "report_blocked asking the leader to add the prior task (e.g. t1) to your deps. "
                 "Write clean, modular files and fast unit tests in 1-2 parallel `write_file` turns. "
                 "Tests MUST run in-process (`ThreadingHTTPServer(('127.0.0.1', 0), ...)` with "
                 "`serve_forever(poll_interval=0.01)` or direct handler/store calls, temp/in-memory "
@@ -690,7 +703,9 @@ class TeamContextBuilder(ContextBuilder):
                 "1 parallel `write_file` turn (do not re-declare dev code files in files). Verify "
                 "install/launch behavior with ONE fast (< 2s) in-process smoke check (reusing passed "
                 "dev/QA pytest verdicts instead of re-running the full pytest suite or multi-second "
-                "loops), apply any fixes in one `apply_patch` batch, and submit promptly.\n"
+                "loops), avoid Markdown links to undeclared or private files (only reference declared "
+                "deliverable paths) so root check_delivery passes cleanly on the first try, apply any "
+                "fixes in one `apply_patch` batch, and submit promptly.\n"
             )
         if self.required_delivery_roles and role.name == "qa":
             system += (
@@ -700,7 +715,9 @@ class TeamContextBuilder(ContextBuilder):
                 "(zero `time.sleep`, no multi-second sleeps; finishes in < 2 seconds), execute it "
                 "ONCE per code version, write temporary logs to `.moumou-tmp/` or "
                 "`tempfile.gettempdir()`, declare only static Markdown/text reports in "
-                "`submit_result.files` and scripts/JSON results in `acceptance_files`, then submit.\n"
+                "`submit_result.files` and scripts/JSON results in `acceptance_files`, in your QA "
+                "report mention private/acceptance_files scripts in plain prose only (never Markdown "
+                "links or bare path references that fail root check_delivery), then submit.\n"
             )
         if node.blocker and node.blocker.get("resolution"):
             system += "\n## Saved work and resolution\n" + self._json(node.blocker) + "\n"
