@@ -420,6 +420,8 @@ class ApplyPatchTool(FileTool):
             if updated.count(old) != 1:
                 raise ValueError(f"edit {index}: old text must match exactly once")
             updated = updated.replace(old, new, 1)
+        if updated == text:
+            raise ValueError("patch produced no change (old and new are identical)")
         with path.open("w", encoding="utf-8", newline="") as stream:
             stream.write(updated)
         stats = _text_stats(path)

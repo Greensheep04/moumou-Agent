@@ -540,6 +540,8 @@ class TaskRunner:
         )
         rejected_recoveries = defaultdict(int)
         last_turn_had_error = False
+        last_turn_sig: tuple[tuple[str, str], ...] | None = None
+        repeat_turn_count = 0
 
         for step in range(attempted + 1, node.budget.max_steps + 1):
             seconds = self.execution_remaining(node_clock)
@@ -690,6 +692,15 @@ class TaskRunner:
 
             turn_had_error = False
             tool_calls = response.tool_calls
+            turn_sig = tuple(
+                (c.name, json.dumps(c.args, sort_keys=True, ensure_ascii=False))
+                for c in tool_calls
+            )
+            if turn_sig == last_turn_sig:
+                repeat_turn_count += 1
+            else:
+                last_turn_sig = turn_sig
+                repeat_turn_count = 1
             call_idx = 0
             while call_idx < len(tool_calls):
                 call = tool_calls[call_idx]
@@ -838,6 +849,13 @@ class TaskRunner:
                         node, role, agent, deliveries, hits, reason="after_recorded_answer",
                         qa_hint=qa_hint,
                     ))
+            if repeat_turn_count >= 2:
+                turn_had_error = True
+            if repeat_turn_count >= 3:
+                ctx.inject_steering([
+                    "You just repeated the exact same tool call(s). Stop repeating; "
+                    "take the next distinct action, apply a different fix, or call submit_result.",
+                ])
             last_turn_had_error = turn_had_error
 
         raise BudgetExceeded("max_steps")

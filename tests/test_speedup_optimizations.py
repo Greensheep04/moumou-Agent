@@ -1561,3 +1561,78 @@ async def test_worker_escalates_reasoning_on_tool_error_and_resets_after_clean_t
     assert llm_events[0].payload.get("reasoning_effort_override") is None
     assert llm_events[1].payload.get("reasoning_effort_override") == "low"
     assert llm_events[2].payload.get("reasoning_effort_override") is None
+
+
+async def test_deepseek_backfills_reasoning_content_on_none_to_low_escalation():
+    """Escalating from none to low backfills missing reasoning_content only after last user turn."""
+    from moumou.adapters.llm import STREAM_CONTEXT
+
+    captured_payloads: list[dict] = []
+
+    class CaptureTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            captured_payloads.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                content=json.dumps({
+                    "model": "deepseek-flash",
+                    "choices": [{"message": {"content": "recovered"}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                }).encode("utf-8"),
+            )
+
+    client = DeepSeekClient(
+        api_key="sk-test",
+        base_url="https://api.deepseek.com",
+        model="deepseek-flash",
+        reasoning_effort="none",
+        stream=False,
+        transport=CaptureTransport(),
+    )
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "old reply"},
+        {"role": "user", "content": "second"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "x", "arguments": "{}"}}],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "failed"},
+    ]
+    try:
+        await client.chat(messages)
+        tok = STREAM_CONTEXT.set({"reasoning_effort_override": "low"})
+        try:
+            await client.chat(messages)
+        finally:
+            STREAM_CONTEXT.reset(tok)
+    finally:
+        await client.aclose()
+
+    # Caller's list/dicts remain unmutated
+    assert "reasoning_content" not in messages[2]
+    assert "reasoning_content" not in messages[4]
+
+    plain_msgs = captured_payloads[0]["messages"]
+    assert captured_payloads[0]["reasoning_effort"] == "none"
+    assert "reasoning_content" not in plain_msgs[4]
+
+    esc_msgs = captured_payloads[1]["messages"]
+    assert captured_payloads[1]["reasoning_effort"] == "low"
+    assert "reasoning_content" not in esc_msgs[2]
+    assert esc_msgs[4]["reasoning_content"] == ""
+
+
+async def test_apply_patch_rejects_noop_patch(tmp_path):
+    """ApplyPatchTool returns ok=False when old == new produces no file change."""
+    from moumou.tools import default_tools
+
+    tools = {t.name: t for t in default_tools()}
+    ctx = ToolContext(agent_id="a", task_id="t", workspace=tmp_path)
+    (tmp_path / "sample.py").write_text("x = 1\n", encoding="utf-8")
+
+    res = await tools["apply_patch"].run({"path": "sample.py", "old": "x = 1", "new": "x = 1"}, ctx)
+    assert not res.ok
+    assert "no change" in (res.error or "").lower()

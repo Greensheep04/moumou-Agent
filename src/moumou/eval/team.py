@@ -676,11 +676,12 @@ class TeamContextBuilder(ContextBuilder):
         if self.required_delivery_roles and role.name == "dev":
             system += (
                 "Write clean, modular files and fast unit tests in 1-2 parallel `write_file` turns. "
-                "Tests MUST run in-process (`ThreadingHTTPServer(('127.0.0.1', 0), ...)` or direct "
-                "handler/store calls, temp/in-memory SQLite, zero `time.sleep`, no slow subprocess "
-                "server spawns, no multi-second sleeps) so `pytest -q` finishes in < 2 seconds. Run "
-                "`pytest -q` ONCE after implementation (and once after any fix), put temporary logs "
-                "in `.moumou-tmp/` or `tempfile.gettempdir()`, and submit promptly.\n"
+                "Tests MUST run in-process (`ThreadingHTTPServer(('127.0.0.1', 0), ...)` with "
+                "`serve_forever(poll_interval=0.01)` or direct handler/store calls, temp/in-memory "
+                "SQLite, zero `time.sleep`, no slow subprocess server spawns, no multi-second sleeps) "
+                "so `pytest -q` finishes in < 2 seconds. Run `pytest -q` ONCE after implementation "
+                "(and once after any fix), put temporary logs in `.moumou-tmp/` or "
+                "`tempfile.gettempdir()`, and submit promptly.\n"
             )
         if self.required_delivery_roles and role.name == "release":
             system += (
@@ -694,7 +695,8 @@ class TeamContextBuilder(ContextBuilder):
         if self.required_delivery_roles and role.name == "qa":
             system += (
                 "Finish QA in <= 6 turns: write ONE fast independent test/check script using "
-                "in-process `ThreadingHTTPServer(('127.0.0.1', 0), ...)` and temp/in-memory SQLite "
+                "in-process `ThreadingHTTPServer(('127.0.0.1', 0), ...)` with "
+                "`serve_forever(poll_interval=0.01)` and temp/in-memory SQLite "
                 "(zero `time.sleep`, no multi-second sleeps; finishes in < 2 seconds), execute it "
                 "ONCE per code version, write temporary logs to `.moumou-tmp/` or "
                 "`tempfile.gettempdir()`, declare only static Markdown/text reports in "

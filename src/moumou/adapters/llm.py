@@ -183,15 +183,36 @@ class DeepSeekClient:
                 "No model API key configured. See .env.example for the selected profile."
             )
 
-        payload: dict = {"model": self.model, "messages": messages, "temperature": 0.2}
-        if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = "auto"
         effort = self.reasoning_effort
         if effort == "none":
             override = (STREAM_CONTEXT.get() or {}).get("reasoning_effort_override")
             if isinstance(override, str) and override:
                 effort = override
+        outbound_messages = messages
+        if effort is not None and effort != "none":
+            last_user = max(
+                (i for i, m in enumerate(messages) if m.get("role") == "user"),
+                default=-1,
+            )
+            if any(
+                i > last_user and m.get("role") == "assistant" and "reasoning_content" not in m
+                for i, m in enumerate(messages)
+            ):
+                outbound_messages = [
+                    {**m, "reasoning_content": ""}
+                    if (
+                        i > last_user
+                        and m.get("role") == "assistant"
+                        and "reasoning_content" not in m
+                    )
+                    else m
+                    for i, m in enumerate(messages)
+                ]
+
+        payload: dict = {"model": self.model, "messages": outbound_messages, "temperature": 0.2}
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
         if effort is not None:
             payload["reasoning_effort"] = effort
 
