@@ -688,6 +688,12 @@ class TeamContextBuilder(ContextBuilder):
                 "If extending a prior task's codebase and the existing files are absent from your "
                 "workspace on step 1, do NOT rebuild from scratch — immediately call "
                 "report_blocked asking the leader to add the prior task (e.g. t1) to your deps. "
+                "Keep the app compact (<= 3 Python modules, <= 8 KB HTML/JS/CSS; avoid sprawling "
+                "boilerplate). On follow-up tasks (deps includes t1), you MUST declare ALL runnable "
+                "application files (both modified files AND unchanged inherited modules like run.py, "
+                "__init__.py, storage/rules modules) in submit_result.files so downstream qa and "
+                "release with deps=[dev] receive a complete runnable app. Never use repeated "
+                "run_python loops to edit files — use write_file or apply_patch. "
                 "Write clean, modular files and fast unit tests in 1-2 parallel `write_file` turns. "
                 "Tests MUST run in-process (`ThreadingHTTPServer(('127.0.0.1', 0), ...)` with "
                 "`serve_forever(poll_interval=0.01)` or direct handler/store calls, temp/in-memory "
@@ -702,7 +708,10 @@ class TeamContextBuilder(ContextBuilder):
         if self.required_delivery_roles and role.name == "release":
             system += (
                 "Finish release in <= 6 turns: batch all `read_file` inspections into 1 turn, then "
-                "write a complete draft of each Markdown/text launch doc and smoke doc together in "
+                "if an imported app module or entrypoint (e.g. run.py) is missing from your workspace "
+                "on step 1, immediately call report_blocked instead of running shell/find/cd probes. "
+                "Never cd outside the workspace or run > 3 shell commands. "
+                "Write a complete draft of each Markdown/text launch doc and smoke doc together in "
                 "1 parallel `write_file` turn (do not re-declare dev code files in files). Verify "
                 "install/launch behavior with ONE fast (< 2s) in-process smoke check (reusing passed "
                 "dev/QA pytest verdicts instead of re-running the full pytest suite or multi-second "
@@ -713,7 +722,10 @@ class TeamContextBuilder(ContextBuilder):
             )
         if self.required_delivery_roles and role.name == "qa":
             system += (
-                "Finish QA in <= 6 turns: write ONE fast independent test/check script using "
+                "Finish QA in <= 6 turns: if an imported app module or entrypoint (e.g. run.py) is "
+                "missing from your workspace on step 1, immediately call report_blocked instead of "
+                "running shell/find/cd probes. Never cd outside the workspace or run > 3 shell "
+                "commands. Write ONE fast independent test/check script using "
                 "in-process `ThreadingHTTPServer(('127.0.0.1', 0), ...)` with "
                 "`serve_forever(poll_interval=0.01)` and temp/in-memory SQLite "
                 "(zero `time.sleep`, no multi-second sleeps; finishes in < 2 seconds), execute it "
