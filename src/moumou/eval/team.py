@@ -694,7 +694,10 @@ class TeamContextBuilder(ContextBuilder):
                 "SQLite, zero `time.sleep`, no slow subprocess server spawns, no multi-second sleeps) "
                 "so `pytest -q` finishes in < 2 seconds. Run `pytest -q` ONCE after implementation "
                 "(and once after any fix), put temporary logs in `.moumou-tmp/` or "
-                "`tempfile.gettempdir()`, and submit promptly.\n"
+                "`tempfile.gettempdir()`, and submit promptly. When rewriting tests or HTML/UI "
+                "templates on follow-up tasks, prefer one complete `write_file` over huge "
+                "multi-thousand-token `apply_patch` diffs, and keep dashboard UI/SVG concise so "
+                "dev finishes in <= 8-10 turns.\n"
             )
         if self.required_delivery_roles and role.name == "release":
             system += (
@@ -705,7 +708,8 @@ class TeamContextBuilder(ContextBuilder):
                 "dev/QA pytest verdicts instead of re-running the full pytest suite or multi-second "
                 "loops), avoid Markdown links to undeclared or private files (only reference declared "
                 "deliverable paths) so root check_delivery passes cleanly on the first try, apply any "
-                "fixes in one `apply_patch` batch, and submit promptly.\n"
+                "fixes in one `apply_patch` batch, run `check_delivery` once on your files before "
+                "`submit_result`, and submit promptly.\n"
             )
         if self.required_delivery_roles and role.name == "qa":
             system += (

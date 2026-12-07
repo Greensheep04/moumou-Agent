@@ -1636,3 +1636,33 @@ async def test_apply_patch_rejects_noop_patch(tmp_path):
     res = await tools["apply_patch"].run({"path": "sample.py", "old": "x = 1", "new": "x = 1"}, ctx)
     assert not res.ok
     assert "no change" in (res.error or "").lower()
+
+
+def test_delivery_quality_resolves_workspace_relative_prose_references_in_subdirs(tmp_path):
+    """Subdirectory docs mentioning workspace-relative files (e.g. docs/API.md) resolve cleanly."""
+    from moumou.contracts import TaskNode, TaskResult
+    from moumou.eval.delivery_quality import DeliveryQualityError, validate_delivery
+
+    root = TaskNode(id="t1", project_id="p", conversation_id="c", role="lead", goal="Deliver docs")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "LAUNCH.md").write_text("See `docs/API.md` for endpoints.\n", encoding="utf-8")
+    (tmp_path / "docs" / "API.md").write_text("# API\n", encoding="utf-8")
+
+    # Passes when both files are declared
+    validate_delivery(root, tmp_path, TaskResult(files=["docs/LAUNCH.md", "docs/API.md"]))
+
+    # Fails with undeclared_reference if docs/API.md exists on disk but is omitted
+    with pytest.raises(DeliveryQualityError, match="undeclared_reference"):
+        validate_delivery(root, tmp_path, TaskResult(files=["docs/LAUNCH.md"]))
+
+    # Fails with missing_reference if target does not exist anywhere
+    (tmp_path / "docs" / "LAUNCH.md").write_text("See `docs/MISSING.md`.\n", encoding="utf-8")
+    with pytest.raises(DeliveryQualityError, match="missing_reference"):
+        validate_delivery(root, tmp_path, TaskResult(files=["docs/LAUNCH.md"]))
+
+    # Rejects private secret references even through workspace-relative fallback
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets" / ".env.txt").write_text("SECRET=1\n", encoding="utf-8")
+    (tmp_path / "docs" / "LAUNCH.md").write_text("See `secrets/.env.txt`.\n", encoding="utf-8")
+    with pytest.raises(DeliveryQualityError, match="private_reference"):
+        validate_delivery(root, tmp_path, TaskResult(files=["docs/LAUNCH.md"]))

@@ -256,6 +256,23 @@ def _local_target(reference: _Reference, source: Path, jail: LocalJail) -> Path 
     resolved = jail.resolve_artifact(path)
     if _is_secret(resolved.relative_to(jail.root).as_posix()):
         raise PermissionError("private_secret_reference")
+    if (reference.kind == "text_reference" and source.parent != jail.root
+            and not relative.startswith((".", "/"))):
+        try:
+            resolved_exists = resolved.is_file()
+        except OSError:
+            return resolved
+        if not resolved_exists:
+            if _is_secret(relative):
+                raise PermissionError("private_secret_reference")
+            root_candidate = jail.resolve_artifact(relative)
+            if _is_secret(root_candidate.relative_to(jail.root).as_posix()):
+                raise PermissionError("private_secret_reference")
+            try:
+                if root_candidate.is_file():
+                    return root_candidate
+            except OSError:
+                return root_candidate
     return resolved
 
 
