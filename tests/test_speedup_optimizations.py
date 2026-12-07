@@ -1708,3 +1708,38 @@ def test_delegation_rejects_contradictory_file_acceptance_checks(tmp_path):
             }],
         })
         assert len(created) == 1
+
+
+async def test_unparsed_tool_arguments_return_explicit_retry_guidance(tmp_path):
+    """Truncated/unparsed tool JSON must return invalid_tool_arguments, not protected_path."""
+    seen_errors: list[str] = []
+
+    def first_and_record(messages, tools):
+        tool_msgs = [m for m in messages if m.get("role") == "tool"]
+        if not tool_msgs:
+            return LLMResponse(
+                content="",
+                tool_calls=[ToolCall(
+                    id="c1",
+                    name="write_file",
+                    args={"__unparsed__": '{"path": "deck.html", "content": "<html>...'},
+                )],
+            )
+        seen_errors.append(str(tool_msgs[-1].get("content", "")))
+        return LLMResponse(
+            content="",
+            tool_calls=[ToolCall(id="c2", name="submit_result", args={"summary": "ok", "files": []})],
+        )
+
+    with Engine(
+        FakeLLM(first_and_record),
+        settings=Settings(root=tmp_path, memory_enabled=False, role_review_enabled=False),
+    ) as engine:
+        root = engine.submit("Write concise deck")
+        await engine.run()
+        done = engine.repo.get(root.id)
+        assert done is not None and done.status == "DONE"
+        assert seen_errors
+        assert "invalid_tool_arguments" in seen_errors[0]
+        assert "protected_path" not in seen_errors[0]
+        assert "append" in seen_errors[0]

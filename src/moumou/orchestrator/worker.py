@@ -705,6 +705,28 @@ class TaskRunner:
             while call_idx < len(tool_calls):
                 call = tool_calls[call_idx]
                 call_idx += 1
+                if (isinstance(call.args, dict)
+                        and "__unparsed__" in call.args and len(call.args) == 1):
+                    raw_len = len(str(call.args.get("__unparsed__", "")))
+                    turn_had_error = True
+                    ctx.add_tool_result(
+                        call.id,
+                        ToolResult(
+                            ok=False,
+                            error=(
+                                f"invalid_tool_arguments: JSON arguments for `{call.name}` were "
+                                f"truncated or malformed ({raw_len} chars, likely exceeded the "
+                                "single-response output-token limit). Do NOT retry the same large "
+                                "single call: write a more concise payload (<= 14 KB) or split "
+                                "into 2 smaller calls using write_file(mode='overwrite') then "
+                                "write_file(mode='append')."
+                            ),
+                        ),
+                        tool_name=call.name,
+                        workspace=workspace,
+                        limit=self._tool_result_chars(),
+                    )
+                    continue
                 if self.repo.targeted_recovery:
                     restricted = self._closeout_tool_error(
                         call.name, wrapup_reported, submission_only,
@@ -723,6 +745,9 @@ class TaskRunner:
                     batch = [call]
                     while call_idx < len(tool_calls):
                         nxt = tool_calls[call_idx]
+                        if (isinstance(nxt.args, dict)
+                                and "__unparsed__" in nxt.args and len(nxt.args) == 1):
+                            break
                         if not self._can_run_concurrently(nxt.name):
                             break
                         if self.repo.targeted_recovery and self._closeout_tool_error(
