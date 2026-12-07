@@ -27,10 +27,10 @@ CONTENT_QUALITY_RULES = """Quality and efficiency protocol:
 - Recompute arithmetic, percentages, and percentage-point changes in code once, then inspect
   final bytes and local links before delivery. Keep unknowns and failures visible; never relabel
   them as success.
-- Converge fast: batch independent searches, reads, and quote checks in one turn; write each
-  deliverable in one complete pass; group multiple fixes into one apply_patch edits batch;
-  do not run repeated single-line Python probes just to recount words or tweak one sentence at
-  a time. Ask humans only about genuine blocking ambiguity, not invented word/page quotas.
+- Converge fast (<= 8 turns per role): batch <= 4-6 targeted searches in 1 turn, batch
+  parallel source reads, write complete concise drafts in 1 pass (~15-22 KB max for HTML
+  decks), batch quote checks and apply_patch edits, and avoid single-line Python word-count
+  loops. Ask humans only about genuine blocking ambiguity, not invented word/page quotas.
 """
 
 _TEXT_SUFFIXES = frozenset({".md", ".txt", ".html", ".htm", ".css"})

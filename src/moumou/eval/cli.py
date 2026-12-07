@@ -1226,7 +1226,10 @@ async def run_suite(args, scenarios):
                     try:
                         engine.close()
                     finally:
-                        await llm.aclose()
+                        try:
+                            await llm.aclose()
+                        finally:
+                            await search.aclose()
                 finally:
                     persist_transport()
                     if transport_attempts is not None:

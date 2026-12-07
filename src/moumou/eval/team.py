@@ -632,13 +632,38 @@ class TeamContextBuilder(ContextBuilder):
                     f"Assign {previous} as a direct dependency to any specialist who needs "
                     f"the prior accepted deliverable.{file_hint} Carry the confirmed requirements forward.\n"
                 )
+        if self.minimum_specialists and not self.required_delivery_roles and role.name == self.scenario.leader:
+            role_names = [r.name for r in self.scenario.roles if r.name != self.scenario.leader]
+            system += (
+                "\n## Fast parallel 2-stage team DAG & closeout\n"
+                "NEVER serialize all 3 specialists into a 3-hop waterfall. Launch the two "
+                "evidence/analysis specialists IN PARALLEL with `deps: []` (or `deps: [previous]` "
+                "in Task 2), then have the final writer/editor depend on both:\n"
+                "- If roles include `reporter`, `fact_checker`, `editor`: run `reporter` and "
+                "`fact_checker` IN PARALLEL (`reporter` drafts the article + factsheet from batched "
+                "reads/searches; `fact_checker` independently builds a verified quote/claim audit "
+                "from the shared sources), then run `editor` with `deps: [reporter, fact_checker]` "
+                "to merge fixes and polish.\n"
+                "- If roles include `research`, `risk`, `marketing`: run `research` and `risk` IN "
+                "PARALLEL in BOTH Task 1 and Task 2, then run `marketing` with `deps: [research, risk]` "
+                "to synthesize the final report or HTML deck.\n"
+                f"Available specialist roles: {', '.join(role_names)}.\n"
+                "Write simple, robust acceptance checks (`file_exists`, `file_contains`, or clean "
+                "Python checks; never brittle HTML CSS-class-count regexes). Finish closeout in <= 4 "
+                "turns by batching all `read_file` checks into 1 turn and calling `submit_result`.\n"
+            )
         if self.minimum_specialists and role.name != self.scenario.leader:
             system += (
                 "Use report_blocked when a missing dependency, permission, or decision "
                 "prevents useful progress. Name the required file, producer and version if known, "
-                "and the path of your saved progress. Write a reviewable draft early. Work through "
-                "the mandatory findings, record the remaining uncertainty, and submit once the "
-                "declared checks can pass.\n"
+                "and the path of your saved progress. Work in fast coarse-grained batches (<= 8 LLM "
+                "turns total): emit <= 4-6 targeted `web_search` queries together in 1 parallel turn "
+                "(when search is needed) and batch `read_source` calls together in 1-2 turns; write "
+                "complete deliverables in 1 `write_file` pass; batch quote checks in 1 "
+                "`verify_source_quote`/`verify_artifact_quote` call and fixes in 1 `apply_patch` "
+                "`edits` call, then submit promptly. If producing an interactive HTML slide deck, write "
+                "a clean, self-contained 10-12 slide deck (~15-22 KB total, concise CSS/JS) in ONE "
+                "`write_file` call and verify it with one fast script before submitting.\n"
             )
         saved_drafts = (node.blocker or {}).get("saved_drafts")
         if saved_drafts:
@@ -650,33 +675,30 @@ class TeamContextBuilder(ContextBuilder):
             )
         if self.required_delivery_roles and role.name == "dev":
             system += (
-                "Write clean, modular files in complete passes, keep unit tests fast (temp or "
-                "in-memory SQLite, no multi-second sleeps), run pytest once after implementation "
-                "is complete (and once after any fix), put temporary server logs in .moumou-tmp/ or "
-                "tempfile.gettempdir(), and submit promptly once checks pass.\n"
+                "Write clean, modular files and fast unit tests in 1-2 parallel `write_file` turns. "
+                "Tests MUST run in-process (`ThreadingHTTPServer(('127.0.0.1', 0), ...)` or direct "
+                "handler/store calls, temp/in-memory SQLite, zero `time.sleep`, no slow subprocess "
+                "server spawns, no multi-second sleeps) so `pytest -q` finishes in < 2 seconds. Run "
+                "`pytest -q` ONCE after implementation (and once after any fix), put temporary logs "
+                "in `.moumou-tmp/` or `tempfile.gettempdir()`, and submit promptly.\n"
             )
         if self.required_delivery_roles and role.name == "release":
             system += (
-                "Plan the document sections and claims together. If Release verification "
-                "evidence or QA reports are attached, start with them; otherwise verify "
-                "install/launch behavior directly against the delivered candidate and publish "
-                "only Markdown/text docs and launch evidence (do not re-declare dev code files "
-                "in files). Write one complete draft of each deliverable, check launch commands, "
-                "parameters, links, and version references together in one verification pass, "
-                "then apply any needed revisions in one batch. Reuse passed dev/QA test verdicts "
-                "instead of re-running the full pytest suite; run only a fast install/launch "
-                "smoke check. Record unverified claims as pending.\n"
+                "Finish release in <= 6 turns: batch all `read_file` inspections into 1 turn, then "
+                "write a complete draft of each Markdown/text launch doc and smoke doc together in "
+                "1 parallel `write_file` turn (do not re-declare dev code files in files). Verify "
+                "install/launch behavior with ONE fast (< 2s) in-process smoke check (reusing passed "
+                "dev/QA pytest verdicts instead of re-running the full pytest suite or multi-second "
+                "loops), apply any fixes in one `apply_patch` batch, and submit promptly.\n"
             )
         if self.required_delivery_roles and role.name == "qa":
             system += (
-                "Write fast independent tests (temp/in-memory DB, no multi-second sleeps; "
-                "complete the suite in a few seconds) and run the full test suite at most once "
-                "per code version. Write temporary server/test logs (.log) to .moumou-tmp/ or "
-                "tempfile.gettempdir() rather than workspace root, declare only static final Markdown/text "
-                "reports in submit_result.files, and put test scripts or check-generated "
-                "*_results.json in acceptance_files so acceptance checks never mutate declared "
-                "files. Group verified behavior, important interface parameters, and test "
-                "limitations in the declared QA report, and identify the tested candidate.\n"
+                "Finish QA in <= 6 turns: write ONE fast independent test/check script using "
+                "in-process `ThreadingHTTPServer(('127.0.0.1', 0), ...)` and temp/in-memory SQLite "
+                "(zero `time.sleep`, no multi-second sleeps; finishes in < 2 seconds), execute it "
+                "ONCE per code version, write temporary logs to `.moumou-tmp/` or "
+                "`tempfile.gettempdir()`, declare only static Markdown/text reports in "
+                "`submit_result.files` and scripts/JSON results in `acceptance_files`, then submit.\n"
             )
         if node.blocker and node.blocker.get("resolution"):
             system += "\n## Saved work and resolution\n" + self._json(node.blocker) + "\n"

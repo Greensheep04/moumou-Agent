@@ -30,15 +30,16 @@ def _timestamp(value=None):
 
 
 class _MeteredTransport(httpx.AsyncBaseTransport):
-    def __init__(self, inner, started):
-        self.inner, self.started = inner, started
+    def __init__(self, inner, started, *, close_inner: bool = True):
+        self.inner, self.started, self.close_inner = inner, started, close_inner
 
     async def handle_async_request(self, request):
         self.started()
         return await self.inner.handle_async_request(request)
 
     async def aclose(self):
-        await self.inner.aclose()
+        if self.close_inner:
+            await self.inner.aclose()
 
 
 class SearchBudgetTool:
@@ -65,6 +66,8 @@ class SearchBudgetTool:
         self.events_path = self.cache_dir / "search-events.jsonl"
         self.namespace, self.ttl_s = namespace, float(ttl_s)
         self._lock, self._flights = asyncio.Lock(), {}
+        self._pooled_transport: httpx.AsyncHTTPTransport | None = None
+        self._pooled_loop: asyncio.AbstractEventLoop | None = None
         with self._db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS quotas (
@@ -270,10 +273,13 @@ class SearchBudgetTool:
         cancelled = False
         try:
             if isinstance(self.delegate, WebSearchTool):
-                inner = self.delegate.transport or httpx.AsyncHTTPTransport()
+                if self.delegate.transport is not None:
+                    transport = _MeteredTransport(self.delegate.transport, started, close_inner=True)
+                else:
+                    transport = _MeteredTransport(self._shared_transport(), started, close_inner=False)
                 backend = WebSearchTool(
                     api_key=self.delegate.api_key, provider=self.delegate.provider,
-                    transport=_MeteredTransport(inner, started),
+                    transport=transport,
                 )
             else:
                 backend = self.delegate
@@ -363,3 +369,19 @@ class SearchBudgetTool:
                 "budget_denials": sum(event["status"] == "budget_exhausted" for event in outcomes),
                 "pending_requests": pending, "ttl_s": self.ttl_s,
                 "events": str(self.events_path), "database": str(self.database)}
+
+    def _shared_transport(self) -> httpx.AsyncHTTPTransport:
+        loop = asyncio.get_running_loop()
+        if self._pooled_transport is None or self._pooled_loop is not loop:
+            self._pooled_transport = httpx.AsyncHTTPTransport()
+            self._pooled_loop = loop
+        return self._pooled_transport
+
+    async def aclose(self) -> None:
+        if self._pooled_transport is not None:
+            await self._pooled_transport.aclose()
+            self._pooled_transport = None
+            self._pooled_loop = None
+        close_delegate = getattr(self.delegate, "aclose", None)
+        if callable(close_delegate):
+            await close_delegate()

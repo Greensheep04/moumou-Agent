@@ -236,7 +236,13 @@ class ReadSourceTool:
     async def _fetch(self, original, source_provenance=None):
         current = original
         network_provenance = []
-        async with httpx.AsyncClient(transport=self.transport, timeout=self.request_timeout_s,
+        source_timeout = httpx.Timeout(
+            connect=min(4.0, self.request_timeout_s),
+            read=min(10.0, self.request_timeout_s),
+            write=min(10.0, self.request_timeout_s),
+            pool=5.0,
+        )
+        async with httpx.AsyncClient(transport=self.transport, timeout=source_timeout,
                                      limits=httpx.Limits(max_keepalive_connections=0),
                                      follow_redirects=False, trust_env=False) as client:
             for hop in range(self.max_redirects + 1):

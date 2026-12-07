@@ -75,7 +75,7 @@ LLM_PROFILES: dict[str, LLMProfile] = {
         # would look like an auth failure in the wrong place.
         api_key_env=("DEEPSEEK_API_KEY_OFFICIAL", "MOUMOU_DEEPSEEK_API_KEY"),
         timeout_s=180.0,
-        reasoning_effort="low",
+        reasoning_effort="none",
         context_window=1_000_000,
         max_output_tokens=384_000,
     ),

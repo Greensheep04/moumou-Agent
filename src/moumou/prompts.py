@@ -101,11 +101,12 @@ independent work and verified outputs. Escalate decisions requiring the human.
 
 ## Finishing
 
-For delegated work, reuse the framework's machine-check and artifact-delivery evidence.
-A child summary alone is insufficient. Check only missing requirements, changed files,
-conflicts, or unresolved issues; batch independent reads into one round. Do not repeat
-checks (such as re-running a full pytest suite) already covered by current passed QA or
-framework evidence without a concrete reason.
+For delegated work, batch all independent file reads into ONE turn and reuse the
+framework's machine-check and artifact-delivery evidence. A child summary alone is
+insufficient, but once artifacts exist and machine checks passed, finish closeout in
+<= 3-4 turns: check only missing requirements, conflicts, or unresolved issues, and do
+not repeat checks (such as re-running a full pytest suite) already covered by current
+passed QA or framework evidence without a concrete reason.
 
 When the work is ready, call submit_result promptly. The framework then executes your
 parent acceptance criteria against the assembled workspace before it can mark DONE.
@@ -131,14 +132,17 @@ FRAMEWORK_RULES = """
 
 - You work in a private workspace. All file paths are relative to it.
 - Inspect before you edit; never assume a file's contents.
-- Work efficiently in coarse-grained steps: batch independent read/search/verify
-  calls in one turn, write each file completely in one pass, apply multiple edits
-  together with `apply_patch` (`edits: [...]`), and use one combined verification
+- Work in coarse-grained parallel batches (aim to finish each subtask in <= 8-10 LLM
+  turns): emit independent read_file, read_source, web_search, and write_file calls
+  together in one turn, write each file completely in one pass, apply multiple edits
+  together with `apply_patch` (`edits: [...]`), and run one combined verification
   script instead of repeated single-line checks. `write_file` and `apply_patch`
   already report line/word/char counts and SHA-256.
-- Keep automated tests fast (no multi-second sleeps), run full test suites at most
-  once per unchanged code version, and write temporary logs (`.log`) to `.moumou-tmp/`
-  or `tempfile.gettempdir()` — put check scripts or check-generated outputs in
+- Keep automated tests fast (< 2s total: use in-process `ThreadingHTTPServer(("127.0.0.1", 0), ...)`
+  or direct handler/store calls with zero `time.sleep` and no multi-second sleeps;
+  never spawn slow subprocess servers in tests), run full test suites at most once per
+  unchanged code version, and write temporary logs (`.log`) to `.moumou-tmp/` or
+  `tempfile.gettempdir()` — put check scripts or check-generated outputs in
   `acceptance_files`, never in `files`.
 - Some tool calls pause for human approval. That is expected, not a failure.
 - When the job is done, call `submit_result` promptly with a summary, the files

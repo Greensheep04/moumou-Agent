@@ -42,7 +42,9 @@ class WebSearchTool:
         loop = asyncio.get_running_loop()
         if (self._client is None or self._client.is_closed
                 or self._client_loop is not loop):
-            self._client = httpx.AsyncClient(timeout=20)
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=5.0, read=12.0, write=10.0, pool=5.0),
+            )
             self._client_loop = loop
         return self._client
 
@@ -81,7 +83,10 @@ class WebSearchTool:
                 }
                 result_field, url_field, snippet_field = "results", "url", "content"
             if self.transport is not None:
-                async with httpx.AsyncClient(transport=self.transport, timeout=20) as client:
+                async with httpx.AsyncClient(
+                    transport=self.transport,
+                    timeout=httpx.Timeout(connect=5.0, read=12.0, write=10.0, pool=5.0),
+                ) as client:
                     async with client.stream(method, endpoint, **options) as response:
                         if response.status_code != 200:
                             return ToolResult(ok=False, error=f"search HTTP {response.status_code}")

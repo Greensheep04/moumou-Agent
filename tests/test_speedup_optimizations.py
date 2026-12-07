@@ -36,21 +36,21 @@ from moumou.tools.source_quote import VerifySourceQuoteTool
 # -- P0-1 & P0-2: Reasoning control, reasoning_content, streaming & timeout --
 
 
-def test_deepseek_profile_defaults_to_low_reasoning_and_90s_timeout(monkeypatch):
+def test_deepseek_profile_defaults_to_none_reasoning_and_180s_timeout(monkeypatch):
     for var in ("MOUMOU_LLM_PROFILE", "MOUMOU_DEEPSEEK_REASONING_EFFORT",
                 "MOUMOU_DEEPSEEK_TIMEOUT_S", "MOUMOU_HKGAI_REASONING_EFFORT"):
         monkeypatch.delenv(var, raising=False)
 
     ds = LLMSettings.public_from_env(profile="deepseek", dotenv=".env.missing")
     assert ds.timeout_s == 180.0 < 300.0
-    assert ds.reasoning_effort == "low"
-    assert LLM_PROFILES["deepseek"].reasoning_effort == "low"
+    assert ds.reasoning_effort == "none"
+    assert LLM_PROFILES["deepseek"].reasoning_effort == "none"
 
     gw = LLMSettings.public_from_env(profile="hkgai", dotenv=".env.missing")
     assert gw.reasoning_effort is None
 
-    monkeypatch.setenv("MOUMOU_DEEPSEEK_REASONING_EFFORT", "none")
-    assert LLMSettings.public_from_env(profile="deepseek", dotenv=".env.missing").reasoning_effort == "none"
+    monkeypatch.setenv("MOUMOU_DEEPSEEK_REASONING_EFFORT", "low")
+    assert LLMSettings.public_from_env(profile="deepseek", dotenv=".env.missing").reasoning_effort == "low"
 
     monkeypatch.setenv("MOUMOU_DEEPSEEK_REASONING_EFFORT", "auto")
     assert LLMSettings.public_from_env(profile="deepseek", dotenv=".env.missing").reasoning_effort is None
@@ -1433,3 +1433,42 @@ async def test_sandbox_exec_pytest_does_not_escape_to_parent_pyproject(tmp_path)
     )
     assert res.ok, f"pytest inside sandbox failed: {res.stdout}\n{res.stderr}\n{res.error}"
     assert "1 passed" in res.stdout
+
+
+async def test_search_budget_reuses_pooled_transport_across_calls(tmp_path, monkeypatch):
+    """SearchBudgetTool keeps a pooled AsyncHTTPTransport open across calls until aclose()."""
+    from moumou.eval.search_budget import SearchBudgetTool
+    from moumou.tools.search import WebSearchTool
+
+    created: list[object] = []
+    closed: list[object] = []
+
+    class TrackingTransport(httpx.AsyncBaseTransport):
+        def __init__(self):
+            self.calls = 0
+            created.append(self)
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            self.calls += 1
+            body = json.dumps({"results": [{"title": f"R{self.calls}", "url": f"https://ex.com/{self.calls}", "content": "ok"}]})
+            return httpx.Response(200, content=body.encode("utf-8"))
+
+        async def aclose(self) -> None:
+            closed.append(self)
+
+    monkeypatch.setattr("moumou.eval.search_budget.httpx.AsyncHTTPTransport", TrackingTransport)
+
+    delegate = WebSearchTool(api_key="tvly-test", provider="tavily")
+    tool = SearchBudgetTool(tmp_path / "search", max_requests=4, delegate=delegate)
+    ctx = ToolContext(task_id="t1", agent_id="dev@t1", workspace=tmp_path)
+
+    r1 = await tool.run({"query": "first query"}, ctx)
+    r2 = await tool.run({"query": "second query"}, ctx)
+
+    assert r1.ok and r2.ok
+    assert len(created) == 1
+    assert created[0].calls == 2
+    assert closed == []
+
+    await tool.aclose()
+    assert len(closed) == 1
