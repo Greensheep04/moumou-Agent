@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import re
 import sqlite3
 import time
@@ -373,7 +374,16 @@ class SearchBudgetTool:
     def _shared_transport(self) -> httpx.AsyncHTTPTransport:
         loop = asyncio.get_running_loop()
         if self._pooled_transport is None or self._pooled_loop is not loop:
-            self._pooled_transport = httpx.AsyncHTTPTransport()
+            proxy = (
+                os.getenv("HTTPS_PROXY")
+                or os.getenv("https_proxy")
+                or os.getenv("HTTP_PROXY")
+                or os.getenv("http_proxy")
+            )
+            kwargs = {}
+            if proxy and proxy.startswith(("http://", "https://")):
+                kwargs["proxy"] = proxy
+            self._pooled_transport = httpx.AsyncHTTPTransport(**kwargs)
             self._pooled_loop = loop
         return self._pooled_transport
 

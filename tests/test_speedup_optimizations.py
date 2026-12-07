@@ -1444,8 +1444,9 @@ async def test_search_budget_reuses_pooled_transport_across_calls(tmp_path, monk
     closed: list[object] = []
 
     class TrackingTransport(httpx.AsyncBaseTransport):
-        def __init__(self):
+        def __init__(self, **kwargs):
             self.calls = 0
+            self.kwargs = kwargs
             created.append(self)
 
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -1456,6 +1457,7 @@ async def test_search_budget_reuses_pooled_transport_across_calls(tmp_path, monk
         async def aclose(self) -> None:
             closed.append(self)
 
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:8888")
     monkeypatch.setattr("moumou.eval.search_budget.httpx.AsyncHTTPTransport", TrackingTransport)
 
     delegate = WebSearchTool(api_key="tvly-test", provider="tavily")
@@ -1467,6 +1469,7 @@ async def test_search_budget_reuses_pooled_transport_across_calls(tmp_path, monk
 
     assert r1.ok and r2.ok
     assert len(created) == 1
+    assert created[0].kwargs.get("proxy") == "http://127.0.0.1:8888"
     assert created[0].calls == 2
     assert closed == []
 
