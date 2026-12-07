@@ -658,6 +658,9 @@ class TeamContextBuilder(ContextBuilder):
                 "PARALLEL in BOTH Task 1 and Task 2, then run `marketing` with `deps: [research, risk]` "
                 "to synthesize the final report or HTML deck.\n"
                 f"Available specialist roles: {', '.join(role_names)}.\n"
+                "Keep deliverables focused (avoid requesting 3+ redundant long drafts when 1-2 "
+                "crisp files fulfill the request) and avoid arbitrary word-count minimums or "
+                "brittle regexes in acceptance checks that trigger rewrite loops. "
                 "Write simple, robust acceptance checks (`file_exists`, `file_contains`, or clean "
                 "Python checks; never brittle HTML CSS-class-count regexes). Finish closeout in <= 4 "
                 "turns by batching all `read_file` checks into 1 turn and calling `submit_result`.\n"
@@ -675,6 +678,27 @@ class TeamContextBuilder(ContextBuilder):
                 "a clean, self-contained 10-12 slide deck (~15-22 KB total, concise CSS/JS) in ONE "
                 "`write_file` call and verify it with one fast script before submitting.\n"
             )
+            if not self.required_delivery_roles and role.name in {
+                "reporter", "fact_checker", "research", "risk",
+            }:
+                system += (
+                    "Evidence/analysis budget (<= 8 turns): emit <= 4 targeted `web_search` queries "
+                    "in 1 parallel turn and <= 5 `read_source` calls in 1-2 parallel turns (at most "
+                    "2 pagination windows per URL; never serially crawl 10+ chunks). Write concise, "
+                    "high-signal Markdown (~350-700 words per deliverable unless source facts require "
+                    "more), batch quote/math checks into 1 turn, and submit promptly.\n"
+                )
+            elif not self.required_delivery_roles and role.name in {"editor", "marketing"}:
+                system += (
+                    "Synthesis budget (<= 6-8 turns): batch ALL upstream `read_file` calls into "
+                    "Turn 1. Rely on upstream drafts and audits instead of re-crawling every raw URL "
+                    "(at most 1 parallel `read_source`/`verify_source_quote` turn ONLY for disputed "
+                    "claims — NEVER 10+ serial `read_source` steps). Write all final deliverables in "
+                    "1 parallel `write_file` turn (concise prose, or one self-contained 10-12 slide "
+                    "~14-20 KB HTML deck), run ONE combined `run_python` verification script (never "
+                    "repeated per-check python loops), run `verify_artifact_quote` + `check_delivery` "
+                    "in 1 turn, and call `submit_result`.\n"
+                )
         saved_drafts = (node.blocker or {}).get("saved_drafts")
         if saved_drafts:
             system += (
