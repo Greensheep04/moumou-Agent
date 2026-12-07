@@ -67,6 +67,11 @@ _CONCURRENT_TOOLS = frozenset({
 })
 
 
+def _tool_result_errored(result: ToolResult) -> bool:
+    """Return True when a tool call failed or exited non-zero."""
+    return (not result.ok) or (result.exit_code not in (None, 0))
+
+
 class ContextCapacityError(RuntimeError):
     """The request cannot be made to fit the configured send cap."""
 
@@ -534,6 +539,7 @@ class TaskRunner:
             maxlen=3,
         )
         rejected_recoveries = defaultdict(int)
+        last_turn_had_error = False
 
         for step in range(attempted + 1, node.budget.max_steps + 1):
             seconds = self.execution_remaining(node_clock)
@@ -628,18 +634,27 @@ class TaskRunner:
                     agent_id=agent.id, request_id=span.span_id, step=step,
                     request_estimated_tokens=estimated,
                 )
-                stream_token = STREAM_CONTEXT.set({
+                stream_ctx: dict[str, object] = {
                     "task_id": node.id,
                     "role": role.name,
                     "agent_id": agent.id,
                     "request_id": span.span_id,
                     "step": step,
-                })
+                }
+                if (repairing or last_turn_had_error
+                        or (teacher_root and (getattr(node, "wakeups", 0) > 0
+                                              or getattr(node, "retries", 0) > 0))):
+                    stream_ctx["reasoning_effort_override"] = "low"
+                stream_token = STREAM_CONTEXT.set(stream_ctx)
                 try:
                     response = await self._chat(ctx.messages(), tool_specs, attempts)
                 finally:
                     STREAM_CONTEXT.reset(stream_token)
                     span.payload["http_attempts"] = attempts
+                if "reasoning_effort_override" in stream_ctx:
+                    span.payload["reasoning_effort_override"] = stream_ctx[
+                        "reasoning_effort_override"
+                    ]
                 span.tokens_in = response.tokens_in
                 span.tokens_out = response.tokens_out
                 span.payload["usage_present"] = response.usage_present
@@ -665,6 +680,7 @@ class TaskRunner:
 
             if not response.tool_calls:
                 if self.repo.targeted_recovery:
+                    last_turn_had_error = True
                     ctx.inject_steering([
                         "Use submit_result for delivery, or submit_plan for delegation.",
                     ])
@@ -672,6 +688,7 @@ class TaskRunner:
                 await self._finish(node, workspace, TaskResult(summary=response.content or ""))
                 return
 
+            turn_had_error = False
             tool_calls = response.tool_calls
             call_idx = 0
             while call_idx < len(tool_calls):
@@ -686,6 +703,7 @@ class TaskRunner:
                                        and node_clock.active_seconds >= closeout_start),
                     )
                     if restricted is not None:
+                        turn_had_error = True
                         self.trace.record(task_id=node.id, kind="task", name="budget_tool_deferred",
                                           tool=call.name, step=step)
                         ctx.add_tool_result(call.id, ToolResult(ok=False, error=restricted))
@@ -710,6 +728,8 @@ class TaskRunner:
                         results = await asyncio.gather(
                             *(dispatcher.execute(item, node, agent, workspace) for item in batch)
                         )
+                        if any(_tool_result_errored(res) for res in results):
+                            turn_had_error = True
                         for item, res in zip(batch, results, strict=True):
                             if res.artifacts:
                                 self._tool_writes[node.id].update(res.artifacts)
@@ -727,6 +747,7 @@ class TaskRunner:
                             "seconds": max(0, int(self.execution_remaining(node_clock))),
                         })
                     except ValueError as exc:
+                        turn_had_error = True
                         ctx.add_tool_result(call.id, ToolResult(ok=False, error=str(exc)[:1500]))
                         continue
                     return
@@ -735,6 +756,7 @@ class TaskRunner:
                     try:
                         self._apply_plan(node, call.args)
                     except DelegationError as exc:
+                        turn_had_error = True
                         result = ToolResult(
                             ok=False,
                             error=(
@@ -768,6 +790,8 @@ class TaskRunner:
                     )
                     if result is None:
                         return
+                    if _tool_result_errored(result):
+                        turn_had_error = True
                     if (result.error or "").startswith("local_acceptance_repair:"):
                         repairing = True
                     if self._stop_if_recovery_exhausted(node, result.error, rejected_recoveries):
@@ -803,6 +827,8 @@ class TaskRunner:
                                 checks=len(checks),
                                 reported_passes=sum(item["exit_code"] == 0 for item in checks),
                             )
+                if _tool_result_errored(result):
+                    turn_had_error = True
                 ctx.add_tool_result(
                     call.id, result, tool_name=call.name, workspace=workspace,
                     limit=self._tool_result_chars(),
@@ -812,6 +838,7 @@ class TaskRunner:
                         node, role, agent, deliveries, hits, reason="after_recorded_answer",
                         qa_hint=qa_hint,
                     ))
+            last_turn_had_error = turn_had_error
 
         raise BudgetExceeded("max_steps")
 

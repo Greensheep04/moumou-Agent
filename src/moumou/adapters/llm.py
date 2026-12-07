@@ -187,8 +187,13 @@ class DeepSeekClient:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
-        if self.reasoning_effort is not None:
-            payload["reasoning_effort"] = self.reasoning_effort
+        effort = self.reasoning_effort
+        if effort == "none":
+            override = (STREAM_CONTEXT.get() or {}).get("reasoning_effort_override")
+            if isinstance(override, str) and override:
+                effort = override
+        if effort is not None:
+            payload["reasoning_effort"] = effort
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",

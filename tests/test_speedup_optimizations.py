@@ -1472,3 +1472,92 @@ async def test_search_budget_reuses_pooled_transport_across_calls(tmp_path, monk
 
     await tool.aclose()
     assert len(closed) == 1
+
+
+async def test_deepseek_adaptive_reasoning_override_from_stream_context():
+    """DeepSeekClient upgrades reasoning_effort='none' to override only for that call."""
+    from moumou.adapters.llm import STREAM_CONTEXT
+
+    seen_efforts: list[object] = []
+
+    class CaptureTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_efforts.append(body.get("reasoning_effort"))
+            return httpx.Response(
+                200,
+                content=json.dumps({
+                    "model": "deepseek-flash",
+                    "choices": [{"message": {"content": "ok"}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                }).encode("utf-8"),
+            )
+
+    client_none = DeepSeekClient(
+        api_key="sk-test",
+        base_url="https://api.deepseek.com",
+        model="deepseek-flash",
+        reasoning_effort="none",
+        stream=False,
+        transport=CaptureTransport(),
+    )
+    client_high = DeepSeekClient(
+        api_key="sk-test",
+        base_url="https://api.deepseek.com",
+        model="deepseek-flash",
+        reasoning_effort="high",
+        stream=False,
+        transport=CaptureTransport(),
+    )
+    try:
+        await client_none.chat([{"role": "user", "content": "plain"}])
+        tok = STREAM_CONTEXT.set({"reasoning_effort_override": "low"})
+        try:
+            await client_none.chat([{"role": "user", "content": "escalated"}])
+            await client_high.chat([{"role": "user", "content": "stay-high"}])
+        finally:
+            STREAM_CONTEXT.reset(tok)
+        await client_none.chat([{"role": "user", "content": "back-to-none"}])
+    finally:
+        await client_none.aclose()
+        await client_high.aclose()
+
+    assert seen_efforts == ["none", "low", "high", "none"]
+
+
+async def test_worker_escalates_reasoning_on_tool_error_and_resets_after_clean_turn(tmp_path):
+    """Tool errors trigger 1-turn reasoning_effort_override='low' then reset to default."""
+    from moumou.adapters.llm import STREAM_CONTEXT
+
+    observed_overrides: list[object] = []
+
+    def responder(messages, _tools):
+        ctx = STREAM_CONTEXT.get() or {}
+        observed_overrides.append(ctx.get("reasoning_effort_override"))
+        step = sum(1 for m in messages if m.get("role") == "assistant") + 1
+        if step == 1:
+            # Missing path -> read_file returns ok=False
+            return LLMResponse(tool_calls=[
+                ToolCall(id="c1", name="read_file", args={"path": "does_not_exist.txt"}),
+            ])
+        if step == 2:
+            # Clean tool call -> clears override for step 3
+            return LLMResponse(tool_calls=[
+                ToolCall(id="c2", name="list_files", args={}),
+            ])
+        return LLMResponse(content="Done after recovery.")
+
+    with Engine(
+        FakeLLM(responder),
+        settings=Settings(root=tmp_path, memory_enabled=False, role_review_enabled=False),
+    ) as engine:
+        task = engine.submit("Read missing file then recover")
+        report = await engine.run()
+        events = engine.trace.query(task.id)
+
+    assert report.done == 1
+    assert observed_overrides == [None, "low", None]
+    llm_events = [e for e in events if e.kind == "llm"]
+    assert llm_events[0].payload.get("reasoning_effort_override") is None
+    assert llm_events[1].payload.get("reasoning_effort_override") == "low"
+    assert llm_events[2].payload.get("reasoning_effort_override") is None
