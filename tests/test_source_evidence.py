@@ -358,3 +358,22 @@ async def test_arxiv_variant_requires_registered_same_id_and_version(tmp_path):
                 "https://arxiv.org/abs/2501.99999v2", "https://other.test/html/2501.12345v2",
                 "https://arxiv.org/html/2501.12345v2/extra", "https://arxiv.org/search?q=a"):
         assert not (await tool.run({"url": url}, ctx)).ok
+
+
+async def test_default_read_source_limit_fits_tool_window_and_preserves_metadata(tmp_path):
+    store, ctx = SourceEvidenceStore(tmp_path / "evidence"), context(tmp_path)
+    register(store, ctx)
+    body = "A" * 5000 + "B" * 1500
+    tool = ReadSourceTool(store, resolver=resolver, transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, headers={"Content-Type": "text/plain"}, text=body),
+    ))
+    first = await tool.run({"url": "https://example.test/article"}, ctx)
+    assert first.ok and len(first.stdout) <= 8192
+    page1 = json.loads(first.stdout)
+    assert page1["total_chars"] == 6500
+    assert page1["next_offset"] == 5000
+    assert page1["text"] == "A" * 5000
+    assert page1["network_provenance"]
+    second = await tool.run({"url": "https://example.test/article", "offset": page1["next_offset"]}, ctx)
+    page2 = json.loads(second.stdout)
+    assert second.ok and page2["text"] == "B" * 1500 and page2["next_offset"] is None
