@@ -43,7 +43,7 @@ class WebSearchTool:
         if (self._client is None or self._client.is_closed
                 or self._client_loop is not loop):
             self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0),
+                timeout=httpx.Timeout(connect=5.0, read=7.0, write=10.0, pool=5.0),
             )
             self._client_loop = loop
         return self._client
@@ -85,7 +85,7 @@ class WebSearchTool:
             if self.transport is not None:
                 async with httpx.AsyncClient(
                     transport=self.transport,
-                    timeout=httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0),
+                    timeout=httpx.Timeout(connect=5.0, read=7.0, write=10.0, pool=5.0),
                 ) as client:
                     async with client.stream(method, endpoint, **options) as response:
                         if response.status_code != 200:

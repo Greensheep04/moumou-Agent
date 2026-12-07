@@ -670,7 +670,7 @@ class TeamContextBuilder(ContextBuilder):
                 "Use report_blocked when a missing dependency, permission, or decision "
                 "prevents useful progress. Name the required file, producer and version if known, "
                 "and the path of your saved progress. Work in fast coarse-grained batches (<= 8 LLM "
-                "turns total): emit <= 4-6 targeted `web_search` queries together in 1 parallel turn "
+                "turns total): emit <= 3-4 targeted `web_search` queries together in 1 parallel turn "
                 "(when search is needed) and batch `read_source` calls together in 1-2 turns; write "
                 "complete deliverables in 1 `write_file` pass; batch quote checks in 1 "
                 "`verify_source_quote`/`verify_artifact_quote` call and fixes in 1 `apply_patch` "
@@ -682,22 +682,28 @@ class TeamContextBuilder(ContextBuilder):
                 "reporter", "fact_checker", "research", "risk",
             }:
                 system += (
-                    "Evidence/analysis budget (<= 8 turns): emit <= 4 targeted `web_search` queries "
-                    "in 1 parallel turn and <= 5 `read_source` calls in 1-2 parallel turns (at most "
-                    "2 pagination windows per URL; never serially crawl 10+ chunks). Write concise, "
-                    "high-signal Markdown (~350-700 words per deliverable unless source facts require "
-                    "more), batch quote/math checks into 1 turn, and submit promptly.\n"
+                    "Evidence/analysis budget (<= 7 turns): emit <= 3 targeted `web_search` queries "
+                    "in 1 parallel turn (never fire 5+ simultaneous queries that throttle search) and "
+                    "<= 4 `read_source` calls with `limit=12000` in 1 parallel turn (at most 1-2 "
+                    "pagination windows per URL; stop paging once the needed passage is found). "
+                    "Write concise, high-signal Markdown (~350-600 words per deliverable, <= 4 short "
+                    "verbatim quotes), write all files in 1 parallel `write_file` turn, batch "
+                    "quote/math checks into 1 turn, and submit promptly.\n"
                 )
             elif not self.required_delivery_roles and role.name in {"editor", "marketing"}:
                 system += (
-                    "Synthesis budget (<= 6-8 turns): batch ALL upstream `read_file` calls into "
+                    "Synthesis budget (<= 6 turns): batch ALL upstream `read_file` calls into "
                     "Turn 1. Rely on upstream drafts and audits instead of re-crawling every raw URL "
                     "(at most 1 parallel `read_source`/`verify_source_quote` turn ONLY for disputed "
                     "claims — NEVER 10+ serial `read_source` steps). Write all final deliverables in "
-                    "1 parallel `write_file` turn (concise prose, or one self-contained 10-12 slide "
-                    "~14-20 KB HTML deck), run ONE combined `run_python` verification script (never "
-                    "repeated per-check python loops), run `verify_artifact_quote` + `check_delivery` "
-                    "in 1 turn, and call `submit_result`.\n"
+                    "1 parallel `write_file` turn (concise prose ~450-650 words with <= 4 short "
+                    "verified quotes, or one self-contained 10-12 slide ~14-20 KB HTML deck), run "
+                    "ONE combined `run_python` verification script (never repeated per-check python "
+                    "loops), run `verify_artifact_quote` + `check_delivery` in 1 turn, and call "
+                    "`submit_result`. NEVER run > 2 `apply_patch` calls on the same file: if multiple "
+                    "edits or quote fixes are needed, combine them into ONE `apply_patch(edits=[...])` "
+                    "call or rewrite the file ONCE with `write_file` (never tweak one sentence per "
+                    "turn).\n"
                 )
         saved_drafts = (node.blocker or {}).get("saved_drafts")
         if saved_drafts:
