@@ -336,7 +336,7 @@ class Delegation:
                     if old.role == child.role:
                         self.handoff_preflight(old, child.deps, replacement_id=child.id)
         with self.repo.db.transaction():
-            self._materialise_roles(parent, plan.roles)
+            self._materialise_roles(parent, plan.roles, plan.subtasks)
             for child in children:
                 self.repo.add(child)
             for old_id, replacement_id in redirect.items():
@@ -369,15 +369,24 @@ class Delegation:
             )
         return children
 
-    def _materialise_roles(self, parent: TaskNode, drafts: list[RoleDraft]) -> None:
+    def _materialise_roles(self, parent: TaskNode, drafts: list[RoleDraft], subtasks=()) -> None:
+        needs_exec = {
+            spec.role for spec in subtasks
+            if any(check.kind in {"command", "pytest"} for check in spec.acceptance)
+        }
         for draft in drafts:
             if self.roles.get(parent.project_id, draft.name) is not None:
                 continue                      # query-before-create: reuse, never duplicate
+            tools = list(draft.tools)
+            if (draft.name in needs_exec and tools
+                    and "shell" not in tools and "run_python" not in tools
+                    and "run_python" in self.tool_names):
+                tools.append("run_python")
             spec = RoleSpec(
                 name=draft.name,
                 title=draft.title,
                 description=draft.description,
-                tools=draft.tools,
+                tools=tools,
                 created_by="model",
                 reason=draft.reason,
                 project_id=parent.project_id,

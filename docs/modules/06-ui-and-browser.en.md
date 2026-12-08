@@ -2,7 +2,7 @@
 
 [简体中文](06-ui-and-browser.md) · [English](06-ui-and-browser.en.md)
 
-> **Covered modules**: `src/moumou/web/` (8 files, 4,639 lines, landed on `main`) and `src/moumou/ui/` (5 files, 1,485 lines).
+> **Covered modules**: `src/moumou/web/` (8 files, 6,476 lines, landed on `main`) and `src/moumou/ui/` (5 files, 1,496 lines).
 
 ---
 
@@ -32,14 +32,14 @@ flowchart LR
 
 | File | Lines | Core Responsibilities |
 |---|---:|---|
-| `web/__init__.py` | 14 | Aggregates model/search env var names (`KEY_NAMES`) and `runtime_config(env_file)` loader |
+| `web/__init__.py` | 222 | Defines `WEB_DEFAULT_PROFILE = "deepseek"`, manageable public/secret keys, `runtime_config`, non-reversible `mask_secret` previews, `resolve_effective_public_settings`, and atomic `0600` `.env` writer `write_env_updates` |
 | `web/__main__.py` | 27 | CLI entry (`python -m moumou.web`, default `127.0.0.1:8765`, `--approval-mode auto\|workspace\|manual`) |
-| `web/server.py` | 563 | `RunStore` (manages `runs/web/<hex32>` and `catalog.json` imports), FastAPI `lifespan` worker cleanup, security middleware (Host whitelist, `HttpOnly SameSite=Strict` cookie, non-GET `Origin` check, 2 MiB body cap, strict CSP), 12 REST / SSE / sandboxed preview endpoints (incl. `POST /followup`, `/artifact-preview`, `/artifact-html`, `/workspace-html`) |
+| `web/server.py` | 755 | `RunStore` (manages `runs/web/<hex32>`, `catalog.json` imports, and dynamic `_seen_secrets` redaction), FastAPI `lifespan` worker cleanup, security middleware (Host whitelist, `HttpOnly SameSite=Strict` cookie, non-GET `Origin` check, 2 MiB body cap, strict CSP), REST/SSE/preview endpoints, settings endpoints (`GET/PUT /api/settings`, `DELETE /api/settings/keys/{key_name}`, `POST /api/settings/test`), and `POST /api/runs` `missing_api_key` preflight |
 | `web/view.py` | 537 | Read-only aggregator over `test.json`, `moumou.db?mode=ro`, multi-phase `task_{1,2,...}-result.json`, `trace.jsonl`, and `live-stream.jsonl`; computes per-subagent `llm_calls / tool_calls / elapsed_s / active_tool / files_count`; safe workspace browsing and SHA-256 verified artifact downloads (≤25 MiB) |
-| `web/worker.py` | 350 | Detached run executor: scrubs secrets from env, supports `--phase task_N` same-session follow-up, throttled secret-scrubbed `LiveStreamWriter` (`live-stream.jsonl`), enables `background_reflection` and `execution_progress`, enforces `manual` `fs_delete` approval, polls `.stop` every `0.2s`, and drives human delivery review + bounded `revise` rework |
-| `web/static/index.html` | 225 | Collapsible 3-pane desktop layout: blinking robot avatar logo, left session & import rail, center thread with upward pop-up reasoning-effort picker, right 3-tab sliding-pill inspector, and centered wide preview modal |
-| `web/static/app.js` | 1,704 | `EventSource` reconnection and terminal auto-stop, unified borderless work trail (`.work-trail`) with live timer, spring-drawer subagent monitor with focus filter, flicker-free workspace browser, XSS-safe Markdown renderer, sandboxed iframe HTML preview, and follow-up mode switching |
-| `web/static/app.css` | 1,219 | Warm parchment-cream light (`#FAF8F4` / `#D97757` terracotta) + warm espresso dark theme tokens, tactile spring micro-interactions (respecting `prefers-reduced-motion`), CSS Grid drawers, and responsive breakpoints |
+| `web/worker.py` | 356 | Detached run executor: scrubs secrets from env, resolves omitted/`"auto"` reasoning effort to `WEB_DEFAULT_PROFILE`, enables `targeted_recovery=True`, `background_reflection`, and `execution_progress`; supports `--phase task_N` follow-up, throttled `LiveStreamWriter`, `manual` `fs_delete` approval, `0.2s` `.stop` polling, and human delivery review with bounded `revise` rework |
+| `web/static/index.html` | 504 | Floating 3-island collapsible desktop layout: eye-tracking & click-blinking robot avatar (`#brand-robot`), left rail with Settings trigger, center thread with 2.5px live scroll progress bar, setup banner, `auto`-default reasoning-effort picker, right 3-tab inspector, wide preview modal, and 3-tab Settings modal |
+| `web/static/app.js` | 2,659 | `EventSource` reconnection and terminal auto-stop, unified borderless work trail (`.work-trail`), sequential 10-color subagent cards, pure-desktop interactions (hover Pin/Archive + 5s undo toast, magnetic CTAs, cursor backlight, interactive robot), masked key display & connection tests in Settings, `auto` default handling, and stale run-state cleanup |
+| `web/static/app.css` | 1,416 | Light "Swiss porcelain + frosted floating islands" (`#F4F5F7`) & Pure-Black Obsidian dark (`#050608`) tokens, 10-color `[data-role-idx="0".."9"]` palette, effort colors incl. `[data-effort="auto"]`, global `[hidden] { display: none !important; }`, hover row actions, and responsive breakpoints |
 
 ---
 
@@ -56,8 +56,15 @@ flowchart LR
 4. **Sandboxed Wide Preview for Markdown, Code & HTML Slide Decks**
    - Text, code, and Markdown files open in a wide centered modal with a zero-dependency XSS-safe renderer.
    - `.html` slide decks are served through dedicated `/api/runs/{id}/artifact-html` and `/workspace-html` endpoints with an isolated inline-only CSP (`default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'`) rendered inside `<iframe sandbox="allow-scripts">`, preserving interactive deck controls with zero external network or parent-DOM access.
-5. **Visual System & Tactile Polish**
-   - Built on Anthropic's `frontend-design` principles with a warm parchment-cream + terracotta-orange palette (plus matching warm-espresso dark mode), blinking robot logo avatar, upward pop-up reasoning-effort selector (`none / low / high / max`), and restrained spring micro-interactions.
+5. **v2.2 Visual System, Pure-Desktop Interactions & Out-of-the-Box Settings**
+   - **Dual Themes & 10-Color Subagent Palette**: Light Swiss porcelain (`#F4F5F7`) with frosted floating islands plus a Pure-Black Obsidian dark theme (`#050608`), paired with 10 sequential role color slots (`data-role-idx="0".."9"`, cycling `% 10`).
+   - **Pure-Desktop Polish & Default `Auto` Effort**: Replaced touch-style swipe/drag gestures with hover-reveal Pin/Archive controls and a 5s undo toast, cursor-following backlight, magnetic CTAs, a 2.5px live scroll progress bar, and an eye-tracking / click-blinking `#brand-robot`. The effort selector defaults to `auto` (omitting forced overrides so the backend uses profile defaults with dynamic recovery escalation), alongside `none / low / high / max`.
+   - **In-App Settings & Local Key Security**: Adds `GET/PUT /api/settings`, `DELETE /api/settings/keys/{key_name}`, and `POST /api/settings/test` with DeepSeek Official (`WEB_DEFAULT_PROFILE = "deepseek"`) as default and HKGAI Course Gateway as alternative. Auto-detects `.env` / environment keys with non-reversible `mask_secret` previews (`sk-••••XXXX`, never plaintext), persists updates atomically at `0600` mode, adds dynamic values to `RunStore._seen_secrets`, and guards `POST /api/runs` with `missing_api_key`.
+6. **v2.2 Desktop Execution Speed & Stability Parity**
+   - `web/worker.py` enables `engine.repo.targeted_recovery = True`, matching CLI eval parity for 1-turn `LocalAcceptanceRepair`, closeout/budget notices, and isolated failure handling without cascading sibling kills;
+   - `orchestrator/worker.py` adds `_detect_turn_cycle` (period 1–3 turn-cycle detection) to escalate reasoning to `low` and steer on round 2, then hard-block with `repeating_tool_cycle` on round 3+, while extending `low` escalation to all node retries (`retries > 0`) and root error/blocker wakeups (`wakeups > 0`);
+   - `ExecutionProgress` preserves deduplication caches across identical-byte no-op `write_file` overwrites;
+   - `Delegation._materialise_roles` grants `run_python` automatically when a restricted role receives `command`/`pytest` acceptance checks, and `_preflight_submission` rejects subtask submissions under `targeted_recovery` that omit existing disk acceptance files from `submit_result(files=[...])`.
 
 ---
 
@@ -65,8 +72,8 @@ flowchart LR
 
 | File | Lines | Core Responsibilities |
 |---|---:|---|
-| `ui/session.py` | 471 | Read-only observer and atomic responder for the `FileHuman` protocol (supports both `web_run` and formal CLI sessions); writes replies via temp file → `fsync` → SHA-256 check → `os.link` atomic hardlink |
-| `ui/cli.py` | 395 | Rich terminal UI supporting `--run <DIR>` file-session attachment (`0.2s` polling) and in-memory mode (`0.05s`), with `/pending /history /answer /approve /revise /reject /quit` |
+| `ui/session.py` | 472 | Read-only observer and atomic responder for the `FileHuman` protocol (supports both `web_run` and formal CLI sessions); writes replies via temp file → `fsync` → SHA-256 check → `os.link` atomic hardlink |
+| `ui/cli.py` | 405 | Rich terminal UI supporting `--run <DIR>` file-session attachment (`0.2s` polling) and in-memory mode (`0.05s`), with `/pending /history /answer /approve /revise /reject /quit` |
 | `ui/input.py` | 139 | Cancellable async terminal line reader (`loop.add_reader` on POSIX, `msvcrt.kbhit` 50Hz polling on Windows) |
 | `ui/replay.py` | 457 | Rich timeline and span-tree renderer validating duplicate/conflicting `span_id` entries while preserving dangling parents and cycles |
 

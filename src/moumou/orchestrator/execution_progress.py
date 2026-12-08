@@ -10,6 +10,7 @@ import stat
 from collections import OrderedDict
 
 from moumou.contracts import ToolResult
+from moumou.sandbox.local import LocalJail
 
 _EXECUTION_TOOLS = frozenset({"shell", "run_python"})
 _MAX_ENTRIES = 512
@@ -70,6 +71,22 @@ def _workspace_identity(workspace):
         return None
 
 
+def _probe_regular_file_digest(workspace, rel_path: str) -> str | None:
+    """Return SHA-256 of an existing regular non-symlink file in workspace, or None."""
+    try:
+        target = LocalJail(workspace).resolve(rel_path, mutable=True)
+        info = target.lstat()
+        if (stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
+                or info.st_size > _MAX_BYTES):
+            return None
+        return _file_digest(target, info)
+    except (OSError, ValueError, PermissionError):
+        return None
+
+
 class ExecutionProgress:
     def __init__(self, gate, trace):
         self.gate = gate
@@ -123,8 +140,29 @@ class ExecutionProgress:
                            "workspace. Use the prior result to write, delegate, or deliver the "
                            "next step. For a needed fresh result, provide a repeat_reason.",
                 )
+        pre_digest = None
+        pre_rel_path = None
+        if (self.completed and call.name == "write_file"
+                and isinstance(call.args, dict)
+                and call.args.get("mode", "overwrite") != "append"
+                and isinstance(call.args.get("path"), str)):
+            pre_rel_path = call.args["path"]
+            pre_digest = await asyncio.to_thread(
+                _probe_regular_file_digest, workspace, pre_rel_path
+            )
         result = await self.gate.execute(call, node, agent, workspace)
-        if result.artifacts or call.name in {"git", "git_push"}:
+        noop_write = False
+        if pre_digest is not None and pre_rel_path is not None and result.ok:
+            post_digest = await asyncio.to_thread(
+                _probe_regular_file_digest, workspace, pre_rel_path
+            )
+            if post_digest == pre_digest:
+                identity = await asyncio.to_thread(_workspace_identity, workspace)
+                if identity is not None:
+                    for cached_key, (_, cached_call_id) in list(self.completed.items()):
+                        self.completed[cached_key] = (identity, cached_call_id)
+                    noop_write = True
+        if not noop_write and (result.artifacts or call.name in {"git", "git_push"}):
             self.reset()
         elif key is not None and result.ok and result.exit_code == 0 and not result.truncated:
             identity = await asyncio.to_thread(_workspace_identity, workspace)

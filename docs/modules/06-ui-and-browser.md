@@ -2,7 +2,7 @@
 
 [简体中文](06-ui-and-browser.md) · [English](06-ui-and-browser.en.md)
 
-> **覆盖模块**：`src/moumou/web/`（8 个文件，4,639 行，已完整合入 `main`）、`src/moumou/ui/`（5 个文件，1,485 行）。
+> **覆盖模块**：`src/moumou/web/`（8 个文件，6,476 行，已完整合入 `main`）、`src/moumou/ui/`（5 个文件，1,496 行）。
 
 ---
 
@@ -32,14 +32,14 @@ flowchart LR
 
 | 文件 | 行数 | 核心职责 |
 |---|---:|---|
-| `web/__init__.py` | 14 | 汇总模型/搜索环境变量名 `KEY_NAMES` 与 `runtime_config(env_file)` 读取 |
+| `web/__init__.py` | 222 | 设定 Web 默认配置 `WEB_DEFAULT_PROFILE = "deepseek"`、汇总可管理公私配置键，提供 `runtime_config`、`mask_secret` 脱敏、`resolve_effective_public_settings` 与 `0600` 权限原子写入 `.env` 的 `write_env_updates` |
 | `web/__main__.py` | 27 | CLI 入口（`python -m moumou.web`，默认 `127.0.0.1:8765`，支持 `--approval-mode auto\|workspace\|manual`） |
-| `web/server.py` | 563 | `RunStore`（管理 `runs/web/<hex32>` 与 `catalog.json` 导入历史）、FastAPI `lifespan` 停服自动清理 Worker、安全中间件（Host 白名单 + `HttpOnly SameSite=Strict` Cookie + 非 GET `Origin` 校验 + 2 MiB 请求上限 + 严格 CSP）、12 个 REST / SSE / 沙盒预览端点（含 `POST /followup`、`/artifact-preview`、`/artifact-html`、`/workspace-html`） |
+| `web/server.py` | 755 | `RunStore`（管理 `runs/web/<hex32>`、`catalog.json` 导入历史与动态秘密词集合 `_seen_secrets`）、FastAPI `lifespan` 清理 Worker、安全中间件（Host 白名单 + `HttpOnly SameSite=Strict` Cookie + 非 GET `Origin` 校验 + 2 MiB 上限 + 严格 CSP），以及 REST / SSE / 设置与密钥接口（`GET/PUT /api/settings`、`DELETE /api/settings/keys/{key_name}`、`POST /api/settings/test`）与 `POST /api/runs` 缺密钥预检 |
 | `web/view.py` | 537 | 只读聚合 `test.json`、`moumou.db?mode=ro`、多轮 `task_{1,2,...}-result.json`、`trace.jsonl` 与 `live-stream.jsonl`；计算每子代理 `llm_calls / tool_calls / elapsed_s / active_tool / files_count`；安全目录预览与 SHA-256 不可变发布物下载（≤25 MiB） |
-| `web/worker.py` | 350 | 后台任务执行器：清理环境变量密钥、支持 `--phase task_N` 同会话连续追发、节流脱敏 `LiveStreamWriter`（写入 `live-stream.jsonl`）、开启 `background_reflection` 与 `execution_progress`、遵循 `manual` 模式 `fs_delete` 审批、每 `0.2s` 监听 `.stop` 并触发人工交付审阅与有界 `revise` 返工 |
-| `web/static/index.html` | 225 | 三栏可折叠桌面布局：会眨眼小机器人 Logo、左侧会话与导入栏、中央对话与底部向上弹出思考强度选择器、右侧三页签滑块详情面板、居中宽屏预览弹窗 |
-| `web/static/app.js` | 1,704 | `EventSource` 断线补齐与终态自动断连、单行无边框统一工作轨迹（`.work-trail`）与实时计时、活子代理弹簧抽屉与聚焦过滤、零抖动工作区浏览器、防 XSS Markdown 渲染、沙盒 iframe 幻灯片预览与同会话追发切换 |
-| `web/static/app.css` | 1,219 | 暖米色羊皮纸浅色（`#FAF8F4` / `#D97757` 赤陶橙）+ 暖浓缩深色双主题令牌、弹簧微动效（尊重 `prefers-reduced-motion`）、CSS Grid 抽屉过渡与响应式断点 |
+| `web/worker.py` | 356 | 后台任务执行器：清理环境变量密钥、`auto` / 未指定强度时回落到 `WEB_DEFAULT_PROFILE` 默认强度，开启 `targeted_recovery=True`、`background_reflection` 与 `execution_progress`；支持 `--phase task_N` 同会话追发、节流脱敏 `LiveStreamWriter`、遵循 `manual` 模式 `fs_delete` 审批、每 `0.2s` 监听 `.stop` 并触发人工交付审阅与有界 `revise` 返工 |
+| `web/static/index.html` | 504 | 磨砂浮岛三栏桌面布局：可追踪鼠标与点击眨眼的小机器人（`#brand-robot`）、左侧任务 rail（含设置入口）、中央对话与阅读进度条、`auto` 默认思考强度选择器、首次使用配置引导、右侧三页签详情面板、居中宽屏预览弹窗与「设置与桌面配置」三页签弹窗 |
+| `web/static/app.js` | 2,659 | `EventSource` 断线补齐与终态自动断连、单行无边框 `.work-trail` 与实时计时、10 色顺序子代理卡片、纯桌面交互（悬停置顶/归档 + 5 秒 Undo Toast、磁吸主按钮、Cursor 背光、机器人盯鼠标/眨眼）、设置页密钥脱敏绑定与连通性测试、`auto` 默认值管理与遗留运行态清理 |
+| `web/static/app.css` | 1,416 | 「瑞士瓷白 + 磨砂浮岛」浅色主题（`#F4F5F7`）与「纯黑曜石」深色主题（`#050608`）、10 色 `[data-role-idx="0".."9"]` 角色色盘与思考强度色盘（含 `[data-effort="auto"]`）、全局 `[hidden] { display: none !important; }`、悬停操作栏与响应式断点 |
 
 ---
 
@@ -56,9 +56,15 @@ flowchart LR
 4. **安全隔离的宽屏文件与 HTML 幻灯片预览**
    - 所有文本/代码/Markdown 文件均通过零依赖防 XSS 渲染器在居中宽屏弹窗内预览；
    - `.html` 幻灯片通过独立只读端点 `/api/runs/{id}/artifact-html` 与 `/workspace-html` 返回（携带专属 CSP `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'`），并挂载于 `<iframe sandbox="allow-scripts">`，在严格隔绝外部网络与父页面访问的前提下保留完整交互切页能力。
-5. **审美体系与触感细节**
-   - 遵循 Anthropic `frontend-design` 原则，采用暖米色羊皮纸底色 + 赤陶橙主强调色（及配套暖浓缩深色模式）；
-   - 包含会眨眼的圆角小机器人头像 Logo、底部向上弹出的思考强度胶囊菜单（`none / low / high / max` + 说明）、以及全站一致的悬停微抬与按压缩放反馈。
+5. **v2.2 桌面视觉体系、纯桌面交互与开箱即用配置**
+   - **双主题与 10 色子代理配色**：浅色采用「瑞士瓷白 + 磨砂三浮岛」（`#F4F5F7`），深色采用「纯黑曜石」（`#050608`）；移除固定四色图例，扩展为 10 色顺序子代理色盘（`data-role-idx="0".."9"` 超过 10 个按 `% 10` 循环）。
+   - **纯桌面微交互与思考强度默认 `自动`**：移除触屏式滑动/拖拽手势，任务置顶与归档改为悬停按钮 + 5 秒 `⌘Z` 撤销提示条；配备 Cursor 随动背光、磁吸主按钮、2.5px 实时阅读进度条，以及支持鼠标追踪与点击概率眨眼的 `#brand-robot`；思考强度选择器默认设为 `自动`（前端传 `null`，由后端按配置走 DeepSeek `none` 极速并在恢复/错误轮次升档 `low`），同时支持 `关闭 / 轻度 / 深度 / 最强`。
+   - **内置设置弹窗与本地密钥安全管理**：提供 `GET /api/settings`、`PUT /api/settings`、`DELETE /api/settings/keys/{key_name}` 与 `POST /api/settings/test`；默认使用 DeepSeek 官方平台（`WEB_DEFAULT_PROFILE = "deepseek"`），备选 HKGAI 课程网关；自动检测本地 `.env` 与系统环境变量已有密钥并以 `mask_secret`（如 `sk-••••XXXX`）脱敏回显，写入 `.env` 时原子替换并强制 `0600` 权限，同时动态加入 `RunStore._seen_secrets` 全链路脱敏并在 `POST /api/runs` 缺密钥时拦截返回 `missing_api_key`。
+6. **v2.2 桌面端执行提速与稳定性对齐**
+   - `web/worker.py` 对齐 CLI 评测引擎策略：启用 `engine.repo.targeted_recovery = True`（支持单项小错 1 轮原地 `LocalAcceptanceRepair`、预算收尾提醒，避免连坐中止兄弟子任务）；
+   - `orchestrator/worker.py` 新增 `_detect_turn_cycle` 检测 1～3 步周期工具死循环（第 2 轮重复即触发 `low` 升档与纠偏引导，第 3 轮硬熔断返回 `repeating_tool_cycle`），并将 `low` 升档条件扩展到所有 `retries > 0` 与所有根节点错误/阻塞唤醒（`wakeups > 0`）；
+   - `ExecutionProgress` 在 `write_file` 覆写前后 SHA-256 完全一致时保留执行去重缓存，防止无变化重写入抹掉缓存导致反复空跑；
+   - `Delegation._materialise_roles` 为包含 `command / pytest` 验收且工具列表受限的新角色自动补齐 `run_python`，同时 `_preflight_submission` 在 `targeted_recovery` 下拦截遗漏声明验收目标文件的子任务提交。
 
 ---
 
@@ -66,8 +72,8 @@ flowchart LR
 
 | 文件 | 行数 | 核心职责 |
 |---|---:|---|
-| `ui/session.py` | 471 | `FileHuman` 文件协议只读观测器与原子应答器（适配 `web_run` 与正式 CLI 会话）；写答复采用“临时文件 → `fsync` → 复核 SHA-256 → `os.link` 原子硬链接防覆盖” |
-| `ui/cli.py` | 395 | Rich 终端前端：支持 `--run <DIR>` 挂接文件会话（`0.2s` 轮询）与内存模式（`0.05s` 轮询），提供 `/pending /history /answer /approve /revise /reject /quit` |
+| `ui/session.py` | 472 | `FileHuman` 文件协议只读观测器与原子应答器（适配 `web_run` 与正式 CLI 会话）；写答复采用“临时文件 → `fsync` → 复核 SHA-256 → `os.link` 原子硬链接防覆盖” |
+| `ui/cli.py` | 405 | Rich 终端前端：支持 `--run <DIR>` 挂接文件会话（`0.2s` 轮询）与内存模式（`0.05s` 轮询），提供 `/pending /history /answer /approve /revise /reject /quit` |
 | `ui/input.py` | 139 | 可取消异步终端行读取器（POSIX 使用 `loop.add_reader`，Windows 使用 `msvcrt.kbhit` 50Hz 轮询） |
 | `ui/replay.py` | 457 | Rich 时间线与 Span 树渲染器，校验重复冲突 `span_id` 并保留悬空父节点与环 |
 

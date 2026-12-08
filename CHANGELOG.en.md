@@ -4,6 +4,22 @@
 
 [简体中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
+## 2026-12-08 · v2.2 Desktop GUI Redesign & Out-of-the-Box Usability
+
+### Visual & Interaction Upgrades
+- Redesigned desktop workbench with a Swiss porcelain light theme, frosted floating 3-island layout, Pure-Black Obsidian dark theme, 10-color sequential subagent palette, and live scroll progress bar
+- Simplified pure-desktop interactions: hover-reveal Pin/Archive actions with a 5-second undo toast, magnetic primary CTAs, and an interactive robot avatar with eye tracking and click-to-blink animation
+- Added **`Auto`** as the default reasoning effort option (fast-first with automatic escalation on complex/recovery turns), alongside manual overrides (`None / Low / High / Max`)
+
+### Out-of-the-Box Desktop Setup & Runtime Parity
+- Added an in-app **Settings & API Keys** modal supporting provider selection (DeepSeek Official by default, HKGAI Course Gateway as alternative), masked key preview, atomic `0600` local `.env` save/delete (never returning plaintext), and one-click connection testing
+- Automatically detects and binds existing keys from local `.env` or environment variables, with guided setup when unconfigured
+- Brought the Web worker to full parity with the CLI speedup engine: enabled `targeted_recovery`, period-1/2/3 tool-cycle detection & circuit breaker, no-op write cache preservation, automatic `run_python` grants for command-verified roles, and required deliverable preflight checks
+
+> For desktop architecture, key security, and runtime parity details, see [Browser Desktop Workbench Technical Guide](docs/modules/06-ui-and-browser.en.md).
+
+---
+
 ## 2026-12-08 · v2.1 Architecture Optimization & End-to-End Speedup
 
 ### Key Improvements

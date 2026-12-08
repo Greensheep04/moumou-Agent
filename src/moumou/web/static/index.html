@@ -8,21 +8,26 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <div class="ambient-stage" aria-hidden="true"></div>
+  <div id="cursor-backlight" class="cursor-backlight" aria-hidden="true"></div>
+
   <div id="layout" class="layout">
-    <!-- Left Sidebar: Session Navigation -->
-    <aside class="rail" aria-label="会话列表">
+    <!-- Left Sidebar: Session Navigation & Quick Settings -->
+    <aside class="island rail" aria-label="会话列表">
       <div class="rail-header">
         <div class="brand">
-          <span class="brand-mark robot-mark" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <button id="brand-robot" type="button" class="brand-mark robot-mark" title="点我眨眨眼" aria-label="Moumou 助手图标（点击互动眨眼）">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <line x1="12" y1="3" x2="12" y2="6.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-              <circle cx="12" cy="2.6" r="1.4" fill="currentColor"/>
+              <circle class="robot-antenna-tip" cx="12" cy="2.6" r="1.4" fill="currentColor"/>
               <rect x="4" y="6.5" width="16" height="13.5" rx="4.5" stroke="currentColor" stroke-width="2"/>
-              <circle class="robot-eye" cx="9.2" cy="13" r="1.7" fill="currentColor"/>
-              <circle class="robot-eye" cx="14.8" cy="13" r="1.7" fill="currentColor"/>
+              <g id="robot-eyes" class="robot-eyes">
+                <circle class="robot-eye eye-left" cx="9.2" cy="13" r="1.7" fill="currentColor"/>
+                <circle class="robot-eye eye-right" cx="14.8" cy="13" r="1.7" fill="currentColor"/>
+              </g>
               <path d="M9.8 16.4c.6.6 1.4.9 2.2.9s1.6-.3 2.2-.9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
             </svg>
-          </span>
+          </button>
           <span class="brand-name">Moumou</span>
         </div>
         <button id="collapse-left" type="button" class="btn-icon" title="收起左侧栏" aria-label="收起左侧栏">
@@ -30,9 +35,11 @@
         </button>
       </div>
 
-      <button id="new-task" type="button" class="btn-primary new-task-btn">
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
-        <span>新建任务</span>
+      <button id="new-task" type="button" class="btn-primary magnetic new-task-btn">
+        <span class="btn-label">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
+          <span>新建任务</span>
+        </span>
       </button>
 
       <details class="attach-box">
@@ -48,12 +55,30 @@
         </form>
       </details>
 
-      <div class="rail-section-title">历史会话</div>
+      <div class="rail-section-title">
+        <span>历史会话</span>
+      </div>
       <nav id="runs" class="runs-list" aria-label="历史会话"></nav>
+
+      <div class="rail-footer">
+        <button id="open-settings" type="button" class="settings-entry" title="打开设置（API 密钥、外观与使用指南）">
+          <span class="settings-entry-left">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.2"/>
+              <path d="M13.3 8a5.4 5.4 0 0 0-.1-1l1.4-1.1-1.3-2.2-1.7.7a5.2 5.2 0 0 0-1.6-.9L9.7 1.8H6.3L6 3.5a5.2 5.2 0 0 0-1.6.9l-1.7-.7-1.3 2.2L2.8 7a5.4 5.4 0 0 0 0 2l-1.4 1.1 1.3 2.2 1.7-.7c.5.4 1 .7 1.6.9l.3 1.7h3.4l.3-1.7c.6-.2 1.1-.5 1.6-.9l1.7.7 1.3-2.2L13.2 9c.1-.3.1-.7.1-1Z"/>
+            </svg>
+            <span>设置与密钥</span>
+          </span>
+          <span class="settings-entry-right">
+            <span id="settings-status-dot" class="settings-dot" aria-hidden="true"></span>
+            <span id="settings-status-label" class="settings-status-label">检查中</span>
+          </span>
+        </button>
+      </div>
     </aside>
 
     <!-- Center Main Stage: Live Conversation & Execution Stream -->
-    <main class="stage" aria-label="任务对话与实时执行流">
+    <main class="island stage" aria-label="任务对话与实时执行流">
       <header class="topbar">
         <div class="topbar-left">
           <button id="expand-left" type="button" class="btn-icon" title="展开左侧栏" aria-label="展开左侧栏" hidden>
@@ -75,7 +100,7 @@
           </div>
           <label for="scenario" class="sr-only">场景</label>
           <select id="scenario" class="select-compact" hidden></select>
-          <button id="theme-toggle" type="button" class="btn-icon" title="切换浅色 / 深色模式" aria-label="切换浅色或深色模式">
+          <button id="theme-toggle" type="button" class="btn-icon" title="切换浅色 / 纯黑深色模式" aria-label="切换浅色或纯黑深色模式">
             <svg class="icon-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
             <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 10.2A5.6 5.6 0 0 1 5.8 2.8a5.8 5.8 0 1 0 7.4 7.4Z"/></svg>
           </button>
@@ -85,6 +110,18 @@
         </div>
       </header>
 
+      <div class="scroll-track" aria-hidden="true">
+        <div id="scroll-progress" class="scroll-progress-bar"></div>
+      </div>
+
+      <div id="setup-banner" class="setup-banner" role="region" aria-label="首次使用配置引导" hidden>
+        <div class="setup-banner-text">
+          <span class="setup-badge">首次使用引导</span>
+          <span>尚未配置当前模型服务的 API Key。无需手动编辑配置文件，点此直接输入即可开始协作。</span>
+        </div>
+        <button id="setup-banner-btn" type="button" class="btn-primary btn-sm">立即配置 API Key</button>
+      </div>
+
       <div id="error" class="error-banner" role="alert" hidden>
         <span id="error-text"></span>
         <button id="error-dismiss" type="button" class="error-close" aria-label="关闭错误提示">×</button>
@@ -92,30 +129,37 @@
 
       <section id="thread" class="thread" aria-label="对话与实时执行流">
         <div id="welcome" class="welcome">
-          <div class="welcome-mark robot-mark" aria-hidden="true">
-            <svg width="30" height="30" viewBox="0 0 24 24" fill="none">
-              <line x1="12" y1="3" x2="12" y2="6.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-              <circle cx="12" cy="2.6" r="1.4" fill="currentColor"/>
-              <rect x="4" y="6.5" width="16" height="13.5" rx="4.5" stroke="currentColor" stroke-width="1.9"/>
-              <circle class="robot-eye" cx="9.2" cy="13" r="1.75" fill="currentColor"/>
-              <circle class="robot-eye" cx="14.8" cy="13" r="1.75" fill="currentColor"/>
-              <path d="M9.8 16.4c.6.6 1.4.9 2.2.9s1.6-.3 2.2-.9" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
-            </svg>
+          <div class="welcome-head">
+            <div class="welcome-mark" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
+                <line x1="12" y1="3" x2="12" y2="6.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+                <circle cx="12" cy="2.6" r="1.4" fill="currentColor"/>
+                <rect x="4" y="6.5" width="16" height="13.5" rx="4.5" stroke="currentColor" stroke-width="1.9"/>
+                <circle cx="9.2" cy="13" r="1.75" fill="currentColor"/>
+                <circle cx="14.8" cy="13" r="1.75" fill="currentColor"/>
+                <path d="M9.8 16.4c.6.6 1.4.9 2.2.9s1.6-.3 2.2-.9" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div>
+              <h2>今天想让多代理团队协作完成什么？</h2>
+              <p class="welcome-sub">描述目标、约束与期望交付物，团队会自动拆解角色、实时展示思考与调试进度，并在关键节点向你确认。</p>
+            </div>
           </div>
-          <h2>今天想让团队协作完成什么？</h2>
-          <p class="welcome-sub">描述目标、约束与期望交付物，多代理团队会自动拆解分工、实时展示思考与调试进度，并在关键节点向你确认。</p>
-          <div class="starter-grid" aria-label="示例任务">
-            <button type="button" class="starter-card" data-prompt="用 Python 标准库构建一个轻量命令行待办清单工具（支持添加、完成、筛选和 SQLite 持久化），附带完整单元测试与使用说明 README.md。">
-              <strong>构建 Python 工具</strong>
-              <span>标准库实现 + 单元测试 + 说明文档</span>
+          <div class="bento-grid" aria-label="示例任务">
+            <button type="button" class="starter-card bento-hero" data-role-idx="0" data-prompt="用 Python 标准库构建一个轻量命令行待办清单工具（支持添加、完成、筛选和 SQLite 持久化），附带完整单元测试与使用说明 README.md。">
+              <span class="starter-tag">工程开发 · 标准库零依赖</span>
+              <strong>构建 Python 命令行工具</strong>
+              <span>自动分工完成架构设计、SQLite 持久化实现、完整单元测试与说明文档。</span>
             </button>
-            <button type="button" class="starter-card" data-prompt="调研近期主流开源大模型推理加速技术（KV Cache、Speculative Decoding、量化），撰写一份面向工程团队的对比分析报告（Markdown），注明来源与局限性。">
-              <strong>技术调研报告</strong>
-              <span>多源检索 + 事实核验 + 结构化输出</span>
+            <button type="button" class="starter-card bento-side" data-role-idx="1" data-prompt="调研近期主流开源大模型推理加速技术（KV Cache、Speculative Decoding、量化），撰写一份面向工程团队的对比分析报告（Markdown），注明来源与局限性。">
+              <span class="starter-tag">深度调研 · 核验引用</span>
+              <strong>技术调研对比报告</strong>
+              <span>多源检索、交叉事实核验与结构化输出。</span>
             </button>
-            <button type="button" class="starter-card" data-prompt="设计一个单页交互式个人月度收支可视化仪表盘（纯 HTML/CSS/JS，无外部 CDN），支持录入账目、分类统计图表与 CSV 导出。">
-              <strong>交互网页应用</strong>
-              <span>零依赖单页应用 + 图表与导出</span>
+            <button type="button" class="starter-card bento-full" data-role-idx="2" data-prompt="设计一个单页交互式个人月度收支可视化仪表盘（纯 HTML/CSS/JS，无外部 CDN），支持录入账目、分类统计图表与 CSV 导出。">
+              <span class="starter-tag">前端构建 · 零外部依赖</span>
+              <strong>单页交互式可视化网页应用</strong>
+              <span>构建离线可打开的完整单页应用，支持实时预览 HTML 交互效果、统计图表与数据导出。</span>
             </button>
           </div>
         </div>
@@ -142,7 +186,7 @@
             </div>
           </div>
           <label for="goal-input" class="sr-only">任务要求</label>
-          <textarea id="goal-input" rows="3" placeholder="输入任务目标、限制条件与期望交付物…" required></textarea>
+          <textarea id="goal-input" rows="2" placeholder="输入任务目标、限制条件与期望交付物…" required></textarea>
           <div id="composer-confirm" class="composer-confirm" hidden role="alert">
             <span>当前任务仍在运行，要开启一个新会话吗？（当前任务会在后台继续）</span>
             <div class="composer-confirm-actions">
@@ -155,36 +199,59 @@
             <div class="composer-actions">
               <span class="effort-label">思考强度</span>
               <select id="reasoning-effort" class="sr-only" aria-label="思考强度" tabindex="-1">
-                <option value="low" selected>轻度（推荐）</option>
+                <option value="auto" selected>自动</option>
                 <option value="none">关闭（极速）</option>
+                <option value="low">轻度</option>
                 <option value="high">深度</option>
                 <option value="max">最强</option>
               </select>
-              <div id="effort-picker" class="effort-picker">
+              <div id="effort-picker" class="effort-picker" data-effort="auto">
                 <button id="effort-trigger" type="button" class="effort-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="选择思考强度">
-                  <span id="effort-current">轻度（推荐）</span>
+                  <span class="effort-dot" aria-hidden="true"></span>
+                  <span id="effort-current">自动</span>
                   <svg class="effort-caret" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 10 8 6 12 10"/></svg>
                 </button>
                 <div id="effort-menu" class="effort-menu" role="listbox" aria-label="思考强度选项">
-                  <button type="button" class="effort-option" role="option" data-value="none" aria-selected="false">
-                    <span class="effort-opt-main"><strong>关闭（极速）</strong><small>跳过隐藏推理，响应最快</small></span>
+                  <button type="button" class="effort-option selected" role="option" data-value="auto" data-effort="auto" aria-selected="true">
+                    <span class="effort-opt-left">
+                      <span class="effort-dot" aria-hidden="true"></span>
+                      <span class="effort-opt-main"><strong>自动</strong><small>极速优先，复杂与恢复轮次自动升档思考</small></span>
+                    </span>
                     <span class="effort-check" aria-hidden="true">✓</span>
                   </button>
-                  <button type="button" class="effort-option selected" role="option" data-value="low" aria-selected="true">
-                    <span class="effort-opt-main"><strong>轻度（推荐）</strong><small>速度与质量最佳平衡</small></span>
+                  <button type="button" class="effort-option" role="option" data-value="none" data-effort="none" aria-selected="false">
+                    <span class="effort-opt-left">
+                      <span class="effort-dot" aria-hidden="true"></span>
+                      <span class="effort-opt-main"><strong>关闭（极速）</strong><small>跳过隐藏推理，响应最快</small></span>
+                    </span>
                     <span class="effort-check" aria-hidden="true">✓</span>
                   </button>
-                  <button type="button" class="effort-option" role="option" data-value="high" aria-selected="false">
-                    <span class="effort-opt-main"><strong>深度</strong><small>复杂架构与多步推理</small></span>
+                  <button type="button" class="effort-option" role="option" data-value="low" data-effort="low" aria-selected="false">
+                    <span class="effort-opt-left">
+                      <span class="effort-dot" aria-hidden="true"></span>
+                      <span class="effort-opt-main"><strong>轻度</strong><small>速度与质量平衡</small></span>
+                    </span>
                     <span class="effort-check" aria-hidden="true">✓</span>
                   </button>
-                  <button type="button" class="effort-option" role="option" data-value="max" aria-selected="false">
-                    <span class="effort-opt-main"><strong>最强</strong><small>极限深度思考，耗时最长</small></span>
+                  <button type="button" class="effort-option" role="option" data-value="high" data-effort="high" aria-selected="false">
+                    <span class="effort-opt-left">
+                      <span class="effort-dot" aria-hidden="true"></span>
+                      <span class="effort-opt-main"><strong>深度</strong><small>复杂架构与多步推理</small></span>
+                    </span>
+                    <span class="effort-check" aria-hidden="true">✓</span>
+                  </button>
+                  <button type="button" class="effort-option" role="option" data-value="max" data-effort="max" aria-selected="false">
+                    <span class="effort-opt-left">
+                      <span class="effort-dot" aria-hidden="true"></span>
+                      <span class="effort-opt-main"><strong>最强</strong><small>极限深度思考，耗时最长</small></span>
+                    </span>
                     <span class="effort-check" aria-hidden="true">✓</span>
                   </button>
                 </div>
               </div>
-              <button id="send-task" type="submit" class="btn-primary">发送任务</button>
+              <button id="send-task" type="submit" class="btn-primary magnetic">
+                <span class="btn-label">发送任务</span>
+              </button>
             </div>
           </div>
         </form>
@@ -192,16 +259,16 @@
     </main>
 
     <!-- Right Inspector: Live Subagents, Workspace, Deliverables -->
-    <aside class="inspector" aria-label="运行详情面板">
+    <aside class="island inspector" aria-label="运行详情面板">
       <div class="inspector-header">
         <h2>运行详情</h2>
         <span id="inspector-summary" class="inspector-summary"></span>
       </div>
       <div id="detail-tabs" class="tabs" role="tablist" aria-label="详情分类" style="--tab-index: 0">
         <span class="tab-slider" aria-hidden="true"></span>
-        <button class="tab-btn active" role="tab" data-tab="agents" data-index="0" aria-selected="true">子代理</button>
-        <button class="tab-btn" role="tab" data-tab="workspace" data-index="1" aria-selected="false">工作区</button>
-        <button class="tab-btn" role="tab" data-tab="deliveries" data-index="2" aria-selected="false">交付物</button>
+        <button class="tab-btn active" role="tab" data-tab="agents" data-index="0" aria-selected="true"><i class="tab-dot" data-role-idx="0" aria-hidden="true"></i>子代理</button>
+        <button class="tab-btn" role="tab" data-tab="workspace" data-index="1" aria-selected="false"><i class="tab-dot" data-role-idx="1" aria-hidden="true"></i>工作区</button>
+        <button class="tab-btn" role="tab" data-tab="deliveries" data-index="2" aria-selected="false"><i class="tab-dot" data-role-idx="2" aria-hidden="true"></i>交付物</button>
       </div>
       <div id="detail-body" class="detail-body"></div>
     </aside>
@@ -224,6 +291,214 @@
       </header>
       <div id="preview-body" class="modal-body"></div>
     </div>
+  </div>
+
+  <!-- Settings Modal: API Keys, Appearance, Guide -->
+  <div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" hidden>
+    <div class="modal-panel modal-settings">
+      <header class="modal-header">
+        <div class="modal-title-wrap">
+          <h3 id="settings-modal-title">设置与桌面配置</h3>
+          <span id="settings-env-note" class="meta-chip">本地配置已保护</span>
+        </div>
+        <div class="modal-actions">
+          <button id="settings-close" type="button" class="btn-icon" aria-label="关闭设置">×</button>
+        </div>
+      </header>
+
+      <div class="settings-shell">
+        <nav class="settings-nav" role="tablist" aria-label="设置分类">
+          <button id="settings-tab-api" type="button" class="settings-nav-btn active" data-stab="api" role="tab" aria-selected="true">模型与密钥</button>
+          <button id="settings-tab-appearance" type="button" class="settings-nav-btn" data-stab="appearance" role="tab" aria-selected="false">外观与偏好</button>
+          <button id="settings-tab-guide" type="button" class="settings-nav-btn" data-stab="guide" role="tab" aria-selected="false">使用指南</button>
+        </nav>
+
+        <div class="settings-content">
+          <div id="settings-feedback" class="settings-feedback" role="status" hidden></div>
+
+          <!-- Panel 1: Model & API Keys -->
+          <section id="settings-panel-api" class="settings-panel">
+            <div class="setting-group">
+              <div class="setting-group-head">
+                <strong>模型服务商</strong>
+                <span class="setting-hint">无需重启本地服务，保存后新任务即时生效</span>
+              </div>
+              <div class="profile-grid">
+                <label class="profile-card">
+                  <input id="setting-profile-deepseek" type="radio" name="llm-profile" value="deepseek" checked>
+                  <div class="profile-card-body">
+                    <strong>DeepSeek 官方平台（默认）</strong>
+                    <small>对应密钥变量：DEEPSEEK_API_KEY_OFFICIAL</small>
+                    <span id="profile-badge-deepseek" class="profile-key-badge">未配置</span>
+                  </div>
+                </label>
+                <label class="profile-card">
+                  <input id="setting-profile-hkgai" type="radio" name="llm-profile" value="hkgai">
+                  <div class="profile-card-body">
+                    <strong>HKGAI 课程网关（备选）</strong>
+                    <small>对应密钥变量：DEEPSEEK_API_KEY</small>
+                    <span id="profile-badge-hkgai" class="profile-key-badge">未配置</span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div class="setting-group">
+              <div class="setting-group-head">
+                <strong>主模型 API Key（必填）</strong>
+                <span id="setting-key-status" class="key-status-pill">未配置</span>
+              </div>
+              <div id="setting-current-key-box" class="current-key-box" hidden>
+                <div class="current-key-left">
+                  <span>已导入密钥</span>
+                  <code id="setting-current-key-masked" class="current-key-code"></code>
+                </div>
+                <span id="setting-current-key-source" class="current-key-source"></span>
+              </div>
+              <div class="secret-input-row">
+                <input id="setting-api-key" type="password" class="field" placeholder="粘贴新的 API Key（仅在本机脱敏保存，不回传明文）" autocomplete="off" spellcheck="false">
+                <button id="setting-api-key-toggle" type="button" class="btn-secondary btn-sm">显示</button>
+                <button id="setting-delete-llm" type="button" class="btn-danger btn-sm" hidden>删除本地密钥</button>
+              </div>
+              <div class="setting-btn-row">
+                <button id="settings-test" type="button" class="btn-secondary btn-sm">测试连接</button>
+                <button id="settings-save" type="button" class="btn-primary btn-sm">保存配置</button>
+              </div>
+            </div>
+
+            <details class="setting-advanced">
+              <summary>高级端点参数覆盖（可选）</summary>
+              <div class="advanced-fields">
+                <label class="field-stack">
+                  <span>接口地址 Base URL（留空恢复默认值）</span>
+                  <input id="setting-base-url" type="url" class="field" placeholder="https://..." autocomplete="off">
+                </label>
+                <label class="field-stack">
+                  <span>模型名称 Model ID（留空恢复默认值）</span>
+                  <input id="setting-model" type="text" class="field" placeholder="model-id" autocomplete="off">
+                </label>
+                <label class="field-stack">
+                  <span>该服务商默认思考强度</span>
+                  <select id="setting-default-effort" class="field">
+                    <option value="auto">跟随端点默认</option>
+                    <option value="none">关闭（极速）</option>
+                    <option value="low">轻度</option>
+                    <option value="high">深度</option>
+                    <option value="max">最强</option>
+                  </select>
+                </label>
+              </div>
+            </details>
+
+            <div class="setting-group">
+              <div class="setting-group-head">
+                <strong>联网搜索密钥 · SERPAPI_API_KEY（可选）</strong>
+                <span id="setting-search-status" class="key-status-pill">未配置</span>
+              </div>
+              <p class="setting-desc">未配置也可正常执行编程、分析与文档写作任务；配置后子代理可调用联网检索查询最新信息。</p>
+              <div class="secret-input-row">
+                <input id="setting-serpapi-key" type="password" class="field" placeholder="可选：输入 SerpApi Key" autocomplete="off" spellcheck="false">
+                <button id="setting-serpapi-toggle" type="button" class="btn-secondary btn-sm">显示</button>
+                <button id="setting-delete-search" type="button" class="btn-danger btn-sm" hidden>删除本地密钥</button>
+              </div>
+            </div>
+
+            <div class="security-box">
+              <strong>密钥安全保障说明</strong>
+              <ul>
+                <li><strong>只写不回传</strong>：页面永不读取明文密钥，也不写入浏览器缓存或 Cookie，保存后自动清空输入框。</li>
+                <li><strong>本机权限隔离</strong>：仅原子写入已被 Git 忽略的本地 <code>.env</code> 文件并限制为 <code>0600</code>（仅当前系统用户可读）。</li>
+                <li><strong>全链路脱敏</strong>：执行轨迹、文件预览与错误提示自动将所有密钥替换为 <code>[REDACTED]</code>，智能体沙箱无法越权读取。</li>
+                <li><strong>随时清理</strong>：点击「删除本地密钥」即可从本地配置文件彻底移除，也可随时测试连通性。</li>
+              </ul>
+            </div>
+          </section>
+
+          <!-- Panel 2: Appearance & Workspace Preferences -->
+          <section id="settings-panel-appearance" class="settings-panel" hidden>
+            <div class="setting-group">
+              <div class="setting-group-head">
+                <strong>界面外观主题</strong>
+                <span class="setting-hint">与右上角快捷切换按钮实时同步</span>
+              </div>
+              <div class="theme-grid">
+                <button id="theme-card-light" type="button" class="theme-card">
+                  <div class="theme-preview theme-preview-light" aria-hidden="true">
+                    <span class="tp-bar"></span>
+                    <div class="tp-cols"><span></span><span></span><span></span></div>
+                  </div>
+                  <div class="theme-meta">
+                    <strong>光棱极净浅色</strong>
+                    <small>冷瓷白底座 + 悬浮毛玻璃 + 10 色高对比角色条</small>
+                  </div>
+                </button>
+                <button id="theme-card-dark" type="button" class="theme-card">
+                  <div class="theme-preview theme-preview-dark" aria-hidden="true">
+                    <span class="tp-bar"></span>
+                    <div class="tp-cols"><span></span><span></span><span></span></div>
+                  </div>
+                  <div class="theme-meta">
+                    <strong>纯黑曜石深色</strong>
+                    <small>纯黑低眩光底座 + 细镜面高光 + 提亮 10 色标签</small>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div class="setting-group">
+              <div class="setting-group-head">
+                <strong>本地运行安全环境</strong>
+                <span id="setting-sandbox-badge" class="meta-chip">检查中</span>
+              </div>
+              <p class="setting-desc">本地工作台仅监听 <code>127.0.0.1</code> 并强制校验随机会话凭证与来源；高风险操作或外部写入会在对话框中弹出授权卡片供你把关。</p>
+            </div>
+
+            <div class="setting-group">
+              <div class="setting-group-head">
+                <strong>已归档会话管理</strong>
+                <span id="archived-count-note" class="setting-hint">当前无隐藏会话</span>
+              </div>
+              <button id="restore-archived-runs" type="button" class="btn-secondary btn-sm">恢复全部已归档会话</button>
+            </div>
+          </section>
+
+          <!-- Panel 3: Usage Guide -->
+          <section id="settings-panel-guide" class="settings-panel" hidden>
+            <div class="setting-group">
+              <div class="setting-group-head">
+                <strong>三步快速上手</strong>
+              </div>
+              <ol class="guide-steps">
+                <li><strong>配置密钥</strong>：在「模型与密钥」选择服务商，粘贴 API Key 并可点击「测试连接」确认有效，再点击「保存配置」。</li>
+                <li><strong>发送任务与调节思考强度</strong>：描述你的目标、限制条件与期望文件；日常推荐「轻度」速度与质量最平衡，极速模式可选「关闭」。</li>
+                <li><strong>观察轨迹与验收交付</strong>：在中间展开「工作轨迹」实时看多代理协作，或在右侧点击某个子代理「聚焦」；完成后点击「交付物」可在线渲染 Markdown、交互预览 HTML 或下载源码。</li>
+              </ol>
+            </div>
+
+            <div class="setting-group">
+              <div class="setting-group-head">
+                <strong>桌面端快捷操作</strong>
+              </div>
+              <div class="shortcut-grid">
+                <div class="shortcut-row"><kbd>Ctrl / ⌘ + Enter</kbd><span>在底部输入框快速发送任务或追问</span></div>
+                <div class="shortcut-row"><kbd>⌘ + Z / Ctrl + Z</kbd><span>归档左侧历史会话后 5 秒内即时撤销恢复</span></div>
+                <div class="shortcut-row"><kbd>Esc</kbd><span>关闭文件预览弹窗、设置弹窗或思考强度菜单</span></div>
+                <div class="shortcut-row"><span>点击左上角小机器人</span><span>吸附追踪眼神互动，点击可概率触发眨眼彩蛋</span></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Non-blocking Archive Undo Toast -->
+  <div id="undo-toast" class="undo-toast" role="status" aria-live="polite" hidden>
+    <div class="undo-row">
+      <span id="undo-text">已归档会话</span>
+      <button id="undo-action" type="button" class="undo-btn">撤销 (⌘Z)</button>
+    </div>
+    <div class="undo-track" aria-hidden="true"><div id="undo-bar" class="undo-bar"></div></div>
   </div>
 </body>
 </html>

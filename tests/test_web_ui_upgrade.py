@@ -190,3 +190,147 @@ def test_view_display_title_metrics_preview_and_followup_api(tmp_path, monkeypat
         updated = json.loads((run_root / "test.json").read_text(encoding="utf-8"))
         assert len(updated["phases"]) == 2
         assert updated["phases"][1]["prev_root_id"] == "t1"
+
+
+def test_desktop_settings_api_security_and_key_management(tmp_path, monkeypatch):
+    runs_dir = tmp_path / "web_runs"
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    env_file = tmp_path / ".env"
+    env_file.write_text("# existing comment\nUNRELATED_VAR=keep_me\n", encoding="utf-8")
+
+    for var in (
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_API_KEY_OFFICIAL",
+        "MOUMOU_DEEPSEEK_API_KEY",
+        "SERPAPI_API_KEY",
+        "MOUMOU_LLM_PROFILE",
+        "MOUMOU_HKGAI_BASE_URL",
+        "MOUMOU_HKGAI_MODEL",
+        "MOUMOU_HKGAI_REASONING_EFFORT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    monkeypatch.setattr(
+        RunStore, "_spawn_worker",
+        lambda self, rid, root, *, phase="task_1": None,
+    )
+    app = create_app(runs_dir, history_dir, env_file)
+    origin = {"origin": "http://127.0.0.1:8765"}
+
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+        # 1. Cookie is issued on GET /; initial empty env reports ready=False & missing_api_key on POST /api/runs
+        index_res = client.get("/")
+        assert index_res.status_code == 200
+        assert 'id="open-settings"' in index_res.text
+        assert 'id="brand-robot"' in index_res.text
+
+        s0 = client.get("/api/settings")
+        assert s0.status_code == 200
+        d0 = s0.json()
+        assert d0["ready"] is False
+        assert d0["profile"] == "deepseek"
+        assert list(d0["profiles"].keys())[:2] == ["deepseek", "hkgai"]
+        assert d0["missing_required"] == ["DEEPSEEK_API_KEY_OFFICIAL"]
+        assert d0["profiles"]["deepseek"]["configured"] is False
+        assert d0["profiles"]["hkgai"]["configured"] is False
+
+        blocked = client.post("/api/runs", json={"goal": "hello"}, headers=origin)
+        assert blocked.status_code == 400
+        assert blocked.json()["code"] == "missing_api_key"
+
+        # 2. Cross-origin PUT / DELETE rejected by local_session middleware
+        bad_put = client.put("/api/settings", json={"profile": "deepseek"}, headers={"origin": "http://evil.example"})
+        assert bad_put.status_code == 403
+
+        # 3. Saving plaintext secret writes atomically to .env (0600), masks response, and preserves comments
+        secret_ds = "sk-ds-top-secret-key-9876"
+        secret_search = "serp-secret-key-4321"
+        saved = client.put(
+            "/api/settings",
+            json={
+                "profile": "deepseek",
+                "api_key": secret_ds,
+                "serpapi_api_key": secret_search,
+                "reasoning_effort": "low",
+            },
+            headers=origin,
+        )
+        assert saved.status_code == 200
+        assert secret_ds not in saved.text
+        assert secret_search not in saved.text
+        body = saved.json()
+        assert body["ready"] is True
+        assert body["profile"] == "deepseek"
+        assert body["profiles"]["deepseek"]["masked_key"] == "sk-••••9876"
+        assert body["profiles"]["deepseek"]["in_env_file"] is True
+        assert body["search"]["masked_key"] == "se••••4321"
+        assert body["search"]["in_env_file"] is True
+
+        env_text = env_file.read_text(encoding="utf-8")
+        assert "# existing comment" in env_text
+        assert "UNRELATED_VAR=keep_me" in env_text
+        assert f"DEEPSEEK_API_KEY_OFFICIAL={secret_ds}" in env_text
+        assert (env_file.stat().st_mode & 0o777) == 0o600
+
+        # Switching to HKGAI alternative profile also works cleanly
+        secret_hkgai = "sk-hkgai-alt-key-5555"
+        saved_alt = client.put(
+            "/api/settings",
+            json={"profile": "hkgai", "api_key": secret_hkgai},
+            headers=origin,
+        )
+        assert saved_alt.status_code == 200
+        assert secret_hkgai not in saved_alt.text
+        assert saved_alt.json()["profile"] == "hkgai"
+        assert saved_alt.json()["profiles"]["hkgai"]["masked_key"] == "sk-••••5555"
+
+        # POST /api/runs succeeds once configured, and error scrubbing hides newly added secrets
+        ok_run = client.post("/api/runs", json={"goal": "Verify tool"}, headers=origin)
+        assert ok_run.status_code == 201
+        bad_open = client.post("/api/open", json={"path": f"missing/{secret_ds}"}, headers=origin)
+        assert bad_open.status_code in (400, 404)
+        assert secret_ds not in bad_open.text
+
+        # 4. Connection test endpoint probes cleanly and scrubs tested key on errors
+        def mock_handler(request: httpx.Request) -> httpx.Response:
+            if request.headers.get("authorization") in {f"Bearer {secret_ds}", f"Bearer {secret_hkgai}"}:
+                return httpx.Response(200, json={"data": []})
+            return httpx.Response(401, json={"error": "invalid"})
+
+        from moumou.web import runtime_config
+        cfg = runtime_config(env_file)
+        assert cfg["DEEPSEEK_API_KEY_OFFICIAL"] == secret_ds
+        assert cfg["DEEPSEEK_API_KEY"] == secret_hkgai
+
+        real_async_client = httpx.AsyncClient
+
+        class MockedClient(real_async_client):
+            def __init__(self, *args, **kwargs):
+                kwargs["transport"] = httpx.MockTransport(mock_handler)
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr("moumou.web.server.httpx.AsyncClient", MockedClient)
+        test_ok = client.post("/api/settings/test", json={"profile": "deepseek"}, headers=origin)
+        assert test_ok.status_code == 200 and test_ok.json()["ok"] is True
+
+        ephemeral_bad = "sk-ephemeral-wrong-0001"
+        test_bad = client.post(
+            "/api/settings/test",
+            json={"profile": "deepseek", "api_key": ephemeral_bad},
+            headers=origin,
+        )
+        assert test_bad.status_code == 200 and test_bad.json()["ok"] is False
+        assert ephemeral_bad not in test_bad.text
+
+        # 5. Deleting keys removes from .env while still scrubbing any future echo of seen secret
+        deleted = client.delete("/api/settings/keys/DEEPSEEK_API_KEY", headers=origin)
+        assert deleted.status_code == 200
+        del_data = deleted.json()
+        assert del_data["ready"] is False
+        assert del_data["profiles"]["hkgai"]["in_env_file"] is False
+        assert "DEEPSEEK_API_KEY=" not in env_file.read_text(encoding="utf-8")
+        assert "UNRELATED_VAR=keep_me" in env_file.read_text(encoding="utf-8")
+
+        still_scrubbed = client.post("/api/open", json={"path": f"missing/{ephemeral_bad}"}, headers=origin)
+        assert ephemeral_bad not in still_scrubbed.text

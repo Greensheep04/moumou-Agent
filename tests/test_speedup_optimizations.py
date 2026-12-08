@@ -779,7 +779,7 @@ async def test_web_worker_review_revise_runs_revision_loop(tmp_path, monkeypatch
     run_root.mkdir()
     env_file = tmp_path / ".env"
     monkeypatch.delenv("MOUMOU_LLM_PROFILE", raising=False)
-    env_file.write_text("DEEPSEEK_API_KEY=sk-test\n", encoding="utf-8")
+    env_file.write_text("DEEPSEEK_API_KEY_OFFICIAL=sk-test\n", encoding="utf-8")
     (run_root / "test.json").write_text(json.dumps({
         "status": "queued",
         "scenarios": [{
@@ -1746,3 +1746,387 @@ async def test_unparsed_tool_arguments_return_explicit_retry_guidance(tmp_path):
         assert "invalid_tool_arguments" in seen_errors[0]
         assert "protected_path" not in seen_errors[0]
         assert "append" in seen_errors[0]
+
+
+async def test_period2_tool_cycle_escalates_steers_and_blocks(tmp_path):
+    """A repeating 2-step tool cycle triggers low-effort escalation, steering, and hard block."""
+    from moumou.adapters.llm import STREAM_CONTEXT
+
+    observed_overrides: list[object] = []
+    seen_tools: list[str] = []
+    step = 0
+
+    def script(messages, _tools):
+        nonlocal step
+        step += 1
+        observed_overrides.append((STREAM_CONTEXT.get() or {}).get("reasoning_effort_override"))
+        if step in {1, 3, 5}:
+            return LLMResponse(tool_calls=[ToolCall(
+                id=f"w{step}", name="write_file", args={"path": "note.txt", "content": "same"},
+            )])
+        if step in {2, 4, 6}:
+            return LLMResponse(tool_calls=[ToolCall(
+                id=f"r{step}", name="run_python", args={"code": "print('same')"},
+            )])
+        seen_tools.extend(str(m.get("content", "")) for m in messages if m.get("role") == "tool")
+        steering = [m for m in messages if "repeating the same" in str(m.get("content", "")).lower()]
+        assert steering, "expected steering guidance after cycle detection"
+        return LLMResponse(tool_calls=[ToolCall(
+            id="done", name="submit_result", args={"summary": "broke out of loop", "files": ["note.txt"]},
+        )])
+
+    with Engine(
+        FakeLLM(script),
+        settings=Settings(
+            root=tmp_path, memory_enabled=False, role_review_enabled=False,
+            execution_progress_enabled=False,
+        ),
+    ) as engine:
+        root = engine.submit("Write note cleanly", budget=Budget(max_steps=12))
+        report = await engine.run()
+        events = engine.trace.query(root.id)
+
+    assert report.done == 1
+    assert step == 7
+    # Cycle finishes 2nd repeat at step 4 ([w, r, w, r]) -> step 5 escalated;
+    # step 6 ([w, r, w, r, w, r]) hits 3rd repeat hard block -> step 7 escalated.
+    assert observed_overrides[4] == "low"
+    assert observed_overrides[6] == "low"
+    assert any("repeating_tool_cycle" in msg for msg in seen_tools)
+    run_py_events = [e for e in events if e.kind == "tool" and e.name == "run_python"]
+    assert len(run_py_events) == 2
+    blocked = [e for e in events if e.kind == "task" and e.name == "tool_cycle_blocked"]
+    assert len(blocked) == 1 and blocked[0].payload["period"] == 2 and blocked[0].payload["repeats"] == 3
+
+
+async def test_noop_write_preserves_execution_progress_cache(tmp_path):
+    """Overwriting a file with identical bytes must not wipe ExecutionProgress cache."""
+    observations: list[str] = []
+    step = 0
+
+    def script(messages, _tools):
+        nonlocal step
+        step += 1
+        if step == 1:
+            return LLMResponse(tool_calls=[ToolCall(id="w1", name="write_file", args={"path": "doc.md", "content": "hello\n"})])
+        if step == 2:
+            return LLMResponse(tool_calls=[ToolCall(id="p1", name="run_python", args={"code": "print('checked')"})])
+        if step == 3:
+            # Identical bytes overwrite (changes mtime only, not content)
+            return LLMResponse(tool_calls=[ToolCall(id="w2", name="write_file", args={"path": "doc.md", "content": "hello\n"})])
+        if step == 4:
+            # Should hit duplicate_execution_no_progress instead of running again
+            return LLMResponse(tool_calls=[ToolCall(id="p2", name="run_python", args={"code": "print('checked')"})])
+        if step == 5:
+            # Real content change clears cache
+            return LLMResponse(tool_calls=[ToolCall(id="w3", name="write_file", args={"path": "doc.md", "content": "hello world\n"})])
+        if step == 6:
+            return LLMResponse(tool_calls=[ToolCall(id="p3", name="run_python", args={"code": "print('checked')"})])
+        observations.extend(str(m.get("content", "")) for m in messages if m.get("role") == "tool")
+        return LLMResponse(tool_calls=[ToolCall(id="fin", name="submit_result", args={"summary": "ok", "files": ["doc.md"]})])
+
+    with Engine(
+        FakeLLM(script),
+        settings=Settings(
+            root=tmp_path, memory_enabled=False, role_review_enabled=False,
+            execution_progress_enabled=True,
+        ),
+    ) as engine:
+        root = engine.submit("Check doc twice cleanly")
+        report = await engine.run()
+        events = engine.trace.query(root.id)
+
+    assert report.done == 1
+    run_py_execs = [e for e in events if e.kind == "tool" and e.name == "run_python"]
+    assert len(run_py_execs) == 2
+    skips = [e for e in events if e.kind == "task" and e.name == "execution_repeat_skipped"]
+    assert len(skips) == 1
+    assert any("duplicate_execution_no_progress" in obs for obs in observations)
+
+
+async def test_non_teacher_root_wakeup_and_retry_escalate_reasoning_to_low(tmp_path):
+    """Any node on retry (retries>0) and any non-teacher root error/blocker wakeup (wakeups>0) escalate to low."""
+    from moumou.adapters.llm import STREAM_CONTEXT
+
+    # 1. Child retry (retries > 0) escalates worker attempt 2 to "low"; clean deps_satisfied keeps root at None
+    retry_overrides: list[tuple[str, object]] = []
+    worker_calls = 0
+
+    def retry_script(messages, _tools):
+        nonlocal worker_calls
+        system = str(messages[0].get("content", ""))
+        brief = str(messages[1].get("content", ""))
+        override = (STREAM_CONTEXT.get() or {}).get("reasoning_effort_override")
+        if "You are the lead agent" not in system:
+            worker_calls += 1
+            retry_overrides.append(("worker", override))
+            if worker_calls == 1:
+                return LLMResponse(tool_calls=[ToolCall(id="bad", name="submit_result", args={"summary": "missing", "files": []})])
+            if worker_calls == 2:
+                return LLMResponse(tool_calls=[ToolCall(id="w", name="write_file", args={"path": "out.txt", "content": "ok"})])
+            return LLMResponse(tool_calls=[ToolCall(id="ok", name="submit_result", args={"summary": "ready", "files": ["out.txt"]})])
+
+        if "(this task has no upstream dependencies)" in brief:
+            retry_overrides.append(("root_init", override))
+            return LLMResponse(tool_calls=[ToolCall(
+                id="plan", name="submit_plan",
+                args={
+                    "reasoning": "Delegate work",
+                    "roles": [{"name": "worker", "title": "Worker", "description": "Writes file", "reason": "Specialist"}],
+                    "subtasks": [{
+                        "key": "w1", "role": "worker", "goal": "Produce out.txt", "deps": [],
+                        "acceptance": [{"kind": "file_exists", "target": "out.txt"}],
+                    }],
+                },
+            )])
+        retry_overrides.append(("root_clean_wakeup", override))
+        return LLMResponse(tool_calls=[ToolCall(id="root_done", name="submit_result", args={"summary": "done", "files": ["out.txt"]})])
+
+    with Engine(
+        FakeLLM(retry_script),
+        settings=Settings(root=tmp_path / "retry_run", memory_enabled=False, role_review_enabled=False),
+    ) as engine:
+        engine.submit("Coordinate worker task", budget=Budget(max_steps=12, max_retries=1))
+        report = await engine.run()
+
+    assert report.done == 2
+    worker_entries = [ov for tag, ov in retry_overrides if tag == "worker"]
+    assert worker_entries[0] is None and worker_entries[1] == "low"
+    assert ("root_clean_wakeup", None) in retry_overrides
+
+    # 2. Root error wakeup (wakeups > 0, e.g. upstream_failed_review) escalates even when not teacher_root
+    wakeup_overrides: list[tuple[str, object]] = []
+
+    def wakeup_script(messages, _tools):
+        system = str(messages[0].get("content", ""))
+        brief = str(messages[1].get("content", ""))
+        override = (STREAM_CONTEXT.get() or {}).get("reasoning_effort_override")
+        if "You are the lead agent" not in system:
+            wakeup_overrides.append(("child", override))
+            if "First attempt" in brief:
+                return LLMResponse(tool_calls=[ToolCall(id="fail", name="submit_result", args={"summary": "missing", "files": []})])
+            if messages[-1]["role"] != "tool":
+                return LLMResponse(tool_calls=[ToolCall(id="w", name="write_file", args={"path": "out.txt", "content": "recovered"})])
+            return LLMResponse(tool_calls=[ToolCall(id="ok", name="submit_result", args={"summary": "ready", "files": ["out.txt"]})])
+
+        if "(this task has no upstream dependencies)" in brief:
+            wakeup_overrides.append(("root_init", override))
+            return LLMResponse(tool_calls=[ToolCall(
+                id="plan1", name="submit_plan",
+                args={
+                    "reasoning": "Delegate work",
+                    "roles": [{"name": "worker", "title": "Worker", "description": "Writes file", "reason": "Specialist"}],
+                    "subtasks": [{
+                        "key": "w1", "role": "worker", "goal": "First attempt out.txt", "deps": [],
+                        "acceptance": [{"kind": "file_exists", "target": "out.txt"}],
+                    }],
+                },
+            )])
+        if "FAILED" in brief:
+            wakeup_overrides.append(("root_error_wakeup", override))
+            return LLMResponse(tool_calls=[ToolCall(
+                id="plan2", name="submit_plan",
+                args={
+                    "reasoning": "Replace failed child",
+                    "roles": [],
+                    "subtasks": [{
+                        "key": "w2", "role": "worker", "goal": "Replacement out.txt", "deps": [],
+                        "replaces": "t1.w1",
+                        "acceptance": [{"kind": "file_exists", "target": "out.txt"}],
+                    }],
+                },
+            )])
+        wakeup_overrides.append(("root_final", override))
+        return LLMResponse(tool_calls=[ToolCall(id="root_done", name="submit_result", args={"summary": "recovered", "files": ["out.txt"]})])
+
+    with Engine(
+        FakeLLM(wakeup_script),
+        settings=Settings(root=tmp_path / "wakeup_run", memory_enabled=False, role_review_enabled=False),
+    ) as engine2:
+        engine2.repo.targeted_recovery = True
+        root2 = engine2.submit("Recover failed child", budget=Budget(max_steps=12, max_retries=0))
+        report2 = await engine2.run()
+        saved_root2 = engine2.repo.get(root2.id)
+
+    assert report2.done >= 1 and saved_root2 is not None and saved_root2.status == "DONE"
+    assert saved_root2.wakeups >= 1
+    assert wakeup_overrides[0] == ("root_init", None)
+    assert ("root_error_wakeup", "low") in wakeup_overrides
+
+
+def test_delegation_adds_run_python_when_restricted_role_has_command_acceptance(tmp_path):
+    """Roles with restricted tool lists automatically gain run_python when assigned command/pytest acceptance."""
+    with Engine(
+        FakeLLM(lambda _m, _t: LLMResponse(content="ok")),
+        settings=Settings(root=tmp_path, memory_enabled=False, role_review_enabled=False),
+    ) as engine:
+        parent = engine.submit("Parent task")
+        engine.delegation.apply(parent, {
+            "roles": [
+                {
+                    "name": "checker",
+                    "title": "Checker",
+                    "description": "Runs verification.",
+                    "reason": "Need audit script check.",
+                    "tools": ["read_file", "write_file"],
+                },
+                {
+                    "name": "writer",
+                    "title": "Writer",
+                    "description": "Writes prose.",
+                    "reason": "Doc only.",
+                    "tools": ["read_file", "write_file"],
+                },
+            ],
+            "subtasks": [
+                {
+                    "key": "audit",
+                    "role": "checker",
+                    "goal": "Audit claims and verify output.",
+                    "acceptance": [{"kind": "command", "target": "python3 -c \"print(1)\"", "expect": "0"}],
+                },
+                {
+                    "key": "draft",
+                    "role": "writer",
+                    "goal": "Draft markdown doc.",
+                    "acceptance": [{"kind": "file_exists", "target": "draft.md"}],
+                },
+            ],
+        })
+        checker_role = engine.roles.get(parent.project_id, "checker")
+        writer_role = engine.roles.get(parent.project_id, "writer")
+        assert checker_role is not None and "run_python" in checker_role.tools
+        assert writer_role is not None and "run_python" not in writer_role.tools
+
+
+async def test_web_worker_auto_effort_falls_back_to_profile_and_enables_targeted_recovery(tmp_path, monkeypatch):
+    """Web worker resolves 'auto' reasoning_effort to profile default ('none') and enables targeted_recovery."""
+    import os
+    from moumou.web import worker as web_worker
+
+    run_root = tmp_path / "web_run"
+    run_root.mkdir()
+    env_file = tmp_path / ".env"
+    monkeypatch.delenv("MOUMOU_LLM_PROFILE", raising=False)
+    env_file.write_text("DEEPSEEK_API_KEY_OFFICIAL=sk-test\n", encoding="utf-8")
+    (run_root / "test.json").write_text(json.dumps({
+        "status": "queued",
+        "reasoning_effort": "auto",
+        "scenarios": [{
+            "scenario_id": "scenario_1",
+            "goal": "Write short note",
+            "reasoning_effort": "auto",
+        }],
+    }), encoding="utf-8")
+
+    captured_efforts: list[object] = []
+    captured_targeted: list[bool] = []
+    orig_engine = web_worker.Engine
+
+    class SpyEngine(orig_engine):
+        def __exit__(self, *args):
+            captured_targeted.append(bool(self.repo.targeted_recovery))
+            return super().__exit__(*args)
+
+    def fake_client(**kwargs):
+        captured_efforts.append(kwargs.get("reasoning_effort"))
+
+        def script(messages, tools):
+            if {t.get("function", {}).get("name") for t in (tools or [])} == {"submit_lesson"}:
+                return LLMResponse(tool_calls=[ToolCall(id="l", name="submit_lesson", args={"lessons": []})])
+            if messages[-1]["role"] != "tool":
+                return LLMResponse(tool_calls=[ToolCall(id="w", name="write_file", args={"path": "note.md", "content": "hi"})])
+            return LLMResponse(tool_calls=[ToolCall(id="s", name="submit_result", args={"summary": "ready", "files": ["note.md"]})])
+
+        return FakeLLM(script)
+
+    monkeypatch.setattr(web_worker, "DeepSeekClient", fake_client)
+    monkeypatch.setattr(web_worker, "Engine", SpyEngine)
+    worker_task = asyncio.create_task(web_worker.run_until_stopped(run_root, env_file, "auto"))
+
+    async def approver():
+        pending = run_root / "scenario_1" / "human" / "pending"
+        answered = set()
+        while not worker_task.done():
+            if pending.is_dir():
+                for p in sorted(pending.glob("*.json")):
+                    if p.stem in answered:
+                        continue
+                    req = json.loads(p.read_text(encoding="utf-8"))["request"]
+                    target = run_root / "scenario_1" / "human" / "responses" / f"{req['id']}.json"
+                    tmp = target.with_suffix(".tmp")
+                    tmp.write_text(json.dumps({"request_id": req["id"], "decision": "approve", "text": "ok"}), encoding="utf-8")
+                    os.replace(tmp, target)
+                    answered.add(p.stem)
+            await asyncio.sleep(0.005)
+
+    ctrl = asyncio.create_task(approver())
+    try:
+        await asyncio.wait_for(asyncio.gather(worker_task, ctrl), timeout=15)
+    finally:
+        for t in (worker_task, ctrl):
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(worker_task, ctrl, return_exceptions=True)
+
+    assert captured_efforts == ["none"]
+    assert captured_targeted == [True]
+    manifest = json.loads((run_root / "test.json").read_text(encoding="utf-8"))
+    assert manifest["reasoning_effort"] == "none"
+    assert manifest["status"] == "human_accepted"
+
+
+async def test_subtask_omitting_acceptance_target_from_files_is_rejected_and_accepted_once_declared(tmp_path):
+    """Under targeted_recovery, subtasks must declare disk acceptance deliverables in submit_result(files=...)."""
+    saw_rejection = False
+
+    def script(messages, _tools):
+        nonlocal saw_rejection
+        system = str(messages[0].get("content", ""))
+        brief = str(messages[1].get("content", ""))
+        if "You are the lead agent" not in system:
+            tool_msgs = [m for m in messages if m.get("role") == "tool"]
+            if not tool_msgs:
+                return LLMResponse(tool_calls=[ToolCall(
+                    id="w", name="write_file", args={"path": "research/dossier.md", "content": "facts\n"},
+                )])
+            if len(tool_msgs) == 1:
+                # Omit research/dossier.md from files
+                return LLMResponse(tool_calls=[ToolCall(
+                    id="s1", name="submit_result", args={"summary": "wrote file", "files": []},
+                )])
+            last_tool = str(tool_msgs[-1].get("content", ""))
+            if "invalid_result_files" in last_tool and "research/dossier.md" in last_tool:
+                saw_rejection = True
+            return LLMResponse(tool_calls=[ToolCall(
+                id="s2", name="submit_result", args={"summary": "wrote file", "files": ["research/dossier.md"]},
+            )])
+
+        if "(this task has no upstream dependencies)" in brief:
+            return LLMResponse(tool_calls=[ToolCall(
+                id="plan", name="submit_plan",
+                args={
+                    "reasoning": "Run specialist",
+                    "roles": [{"name": "reporter", "title": "Reporter", "description": "Gathers facts", "reason": "Research"}],
+                    "subtasks": [{
+                        "key": "sub1", "role": "reporter", "goal": "Create research/dossier.md", "deps": [],
+                        "acceptance": [{"kind": "file_exists", "target": "research/dossier.md"}],
+                    }],
+                },
+            )])
+        return LLMResponse(tool_calls=[ToolCall(id="rdone", name="submit_result", args={"summary": "done", "files": ["research/dossier.md"]})])
+
+    with Engine(
+        FakeLLM(script),
+        settings=Settings(root=tmp_path, memory_enabled=False, role_review_enabled=False),
+    ) as engine:
+        engine.repo.targeted_recovery = True
+        root = engine.submit("Collect research")
+        report = await engine.run()
+        sub = next(t for t in engine.repo.active_descendants(root.id))
+
+    assert report.done == 2
+    assert saw_rejection
+    assert sub.status == "DONE"
+    assert sub.artifacts == ["research/dossier.md"]
+

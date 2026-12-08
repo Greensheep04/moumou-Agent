@@ -17,7 +17,7 @@ from moumou.sandbox.workspace import runtime_environment_summary, workspace_sand
 from moumou.tools import ToolRegistry, default_tools
 from moumou.tools.filesystem import DeleteFileTool
 from moumou.tools.search import WebSearchTool
-from moumou.web import KEY_NAMES, runtime_config
+from moumou.web import KEY_NAMES, WEB_DEFAULT_PROFILE, read_env_file, runtime_config
 
 SCENARIO = "scenario_1"
 PHASE = "task_1"
@@ -140,7 +140,13 @@ async def execute(root: Path, env_file: Path, approval_mode: str, *, phase: str 
     try:
         if (root / ".stop").is_file():
             raise asyncio.CancelledError
-        profile = LLMSettings.public_from_env(dotenv=env_file)
+        raw_profile = (
+            read_env_file(env_file).get("MOUMOU_LLM_PROFILE")
+            or os.environ.get("MOUMOU_LLM_PROFILE")
+            or WEB_DEFAULT_PROFILE
+        ).strip()
+        effective_profile = raw_profile if raw_profile in LLM_PROFILES else WEB_DEFAULT_PROFILE
+        profile = LLMSettings.public_from_env(profile=effective_profile, dotenv=env_file)
         limits = LLM_PROFILES[profile.profile]
         values = runtime_config(env_file)
         key_name = next((name for name in limits.api_key_env if values[name]), "")
@@ -165,11 +171,11 @@ async def execute(root: Path, env_file: Path, approval_mode: str, *, phase: str 
             raise RuntimeError("无法启用工作区沙箱。请从本机 Terminal 启动网页服务。")
         manifest["approval_mode"] = "workspace" if bounded else "manual"
         manifest["model"] = profile.model
-        requested_effort = phase_entry.get("reasoning_effort", manifest.get("reasoning_effort"))
+        requested_effort = normalize_reasoning_effort(
+            phase_entry.get("reasoning_effort", manifest.get("reasoning_effort"))
+        )
         reasoning_effort = (
-            normalize_reasoning_effort(requested_effort)
-            if requested_effort is not None
-            else profile.reasoning_effort
+            requested_effort if requested_effort is not None else profile.reasoning_effort
         )
         manifest["reasoning_effort"] = reasoning_effort
         dialogue = scenario / "dialogue.jsonl"
@@ -201,6 +207,7 @@ async def execute(root: Path, env_file: Path, approval_mode: str, *, phase: str 
                 ),
             ) as engine:
                 engine.background_reflection = True
+                engine.repo.targeted_recovery = True
                 engine.gate.record_tool_starts = True
                 engine.runner.scenario_clock = ExecutionClock("scenario", 1800)
                 human.waiting = engine.runner.wait_for_human

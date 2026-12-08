@@ -38,7 +38,7 @@ flowchart LR
 
 ---
 
-## 3. Quick Start: Install, Configure API & Launch GUI
+## 3. Quick Start: Launch the Out-of-the-Box Desktop GUI (Recommended)
 
 ### Step 1: Clone & Install Dependencies
 
@@ -65,9 +65,30 @@ conda activate nlp
 python -m pip install -e ".[web,p2,dev]"
 ```
 
-### Step 2: Configure Your API Key
+### Step 2: Launch the Browser Desktop Workbench Directly (Recommended · Out-of-the-Box)
 
-Copy the environment template to `.env` (`.env` is gitignored and never committed):
+No manual config-file editing is needed upfront — run directly from the repository root:
+
+```zsh
+python -m moumou.web --host 127.0.0.1 --port 8765
+```
+
+Then open **`http://127.0.0.1:8765`** in your browser to start right away:
+
+- **In-App Key Setup Guide**:
+  1. If no API key is detected yet in `.env` or environment variables, a top banner (**Configure API Key Now**) guides you straight into setup; you can also open **Settings → Model & Keys** anytime from the bottom-left corner.
+  2. Pick your provider (**DeepSeek Official** is selected by default in the desktop GUI, with **HKGAI Course Gateway** as an alternative), paste your API key (plus `SERPAPI_API_KEY` if you want live web search), click **Test Connection**, and hit **Save**.
+  3. **Auto-Detection & Local Security**: Existing keys in `.env` or environment variables are automatically bound on startup and shown only as masked previews (`sk-••••XXXX`, never plaintext). Keys saved from the UI are written atomically to local `.env` with `0600` permissions (gitignored).
+
+Useful flags:
+- `--port 8765`: Choose a custom local port (bound strictly to `127.0.0.1` for local safety).
+- `--approval-mode auto|workspace|manual`: Control confirmation strictness for risky actions (default: `workspace`).
+
+> **Good to know**: Keeping the page open while idle incurs **zero LLM API cost**, and finished sessions automatically close live polling so CPU and memory usage stay minimal.
+
+### Step 3: Conventional `.env` File Setup (Optional · For CLI / Eval Runs)
+
+If you prefer managing credentials via file before running CLI commands or evaluation scripts, copy the environment template to `.env` (`.env` is gitignored and never committed):
 
 ```zsh
 # macOS / Linux
@@ -79,43 +100,26 @@ Copy-Item .env.example .env
 
 Edit `.env` with your credentials:
 
-- **HKGAI course gateway (default)**:
-  ```ini
-  DEEPSEEK_API_KEY=your-course-gateway-key
-  ```
-- **Official DeepSeek API (optional)**:
+- **Official DeepSeek API (default in Desktop GUI)**:
   ```ini
   MOUMOU_LLM_PROFILE=deepseek
   DEEPSEEK_API_KEY_OFFICIAL=your-deepseek-key
-  MOUMOU_DEEPSEEK_REASONING_EFFORT=low
   ```
-- **Web search (optional)**. Set `SERPAPI_API_KEY` to enable Google Search through SerpApi. Leave it blank for offline tasks.
-
-### Step 3: Launch the Browser Desktop Workbench (GUI)
-
-Run from the repository root:
-
-```zsh
-python -m moumou.web --host 127.0.0.1 --port 8765
-```
-
-Then open **`http://127.0.0.1:8765`** in your browser!
-
-Useful flags:
-- `--port 8765`: Choose a custom local port (bound strictly to `127.0.0.1` for local safety).
-- `--approval-mode auto|workspace|manual`: Control confirmation strictness for risky actions (default: `workspace`).
-
-> **Good to know**: Keeping the page open while idle incurs **zero LLM API cost**, and finished sessions automatically close live polling so CPU and memory usage stay minimal.
+- **HKGAI course gateway (default for CLI & eval scripts)**:
+  ```ini
+  DEEPSEEK_API_KEY=your-course-gateway-key
+  ```
+- **Web search (optional)**: Set `SERPAPI_API_KEY` to enable Google Search through SerpApi. Leave it blank for offline tasks.
 
 ---
 
 ## 4. Using the Browser Desktop Workbench
 
-The workbench opens in a calm three-pane desktop layout (both sidebars collapse independently, and the top right toggles between warm parchment light mode and dark mode):
+The workbench opens in a frosted floating three-island desktop layout (both sidebars collapse independently, top right toggles between **Swiss Porcelain** light and **Pure-Black Obsidian** dark themes, and bottom left opens **Settings & Keys**):
 
 1. **Write a Task & Pick Thinking Depth (Bottom Composer)**
    - Describe your goal and expected outputs, then press **`Ctrl / ⌘ + Enter`** to start.
-   - Click the **Reasoning Effort** pill to pop up four tiers — **None (Fastest)**, **Low (Recommended)**, **High**, and **Max** — depending on task complexity.
+   - Click the **Reasoning Effort** pill to pop up five tiers — **`Auto`** by default (fast-first with automatic escalation on complex and recovery turns), **None (Fastest)**, **Low**, **High**, and **Max**.
 2. **See Live Progress in One Clean Place (Center Thread)**
    - Consecutive thinking steps and tool actions merge into **a single quiet, borderless live status line** showing current activity and elapsed time; click it anytime to expand the full work trail and model reasoning.
    - When the team needs clarification, approval, or delivery review, an inline card appears: pick quick options or add custom notes freely, and either **Approve** or **Request Revision** for targeted fixes.

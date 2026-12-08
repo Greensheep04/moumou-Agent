@@ -23,12 +23,24 @@ const ROLE_LABELS = {
   research: "投研代理", risk: "风控代理", marketing: "市场代理",
 };
 
-const ROLE_TONES = {
-  planner: "planner", lead: "planner", chief_editor: "planner", fund_manager: "planner",
-  dev: "builder", reporter: "builder", research: "builder",
-  qa: "checker", fact_checker: "checker", risk: "checker",
-  release: "shipper", editor: "shipper", marketing: "shipper",
-};
+const ROLE_COUNT = 10;
+
+function readIdSet(storageKey) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(storageKey) || "[]");
+    return new Set(Array.isArray(raw) ? raw.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeIdSet(storageKey, setObj) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify([...setObj]));
+  } catch {
+    // Ignore storage quota errors in restricted browsing modes.
+  }
+}
 
 const TOOL_LABELS = {
   web_search: "联网检索", read_source: "精读来源", source_history: "查询来源库",
@@ -45,6 +57,7 @@ const state = {
   scenario: "",
   stream: null,
   snapshot: null,
+  settings: null,
   events: new Map(),
   eventsByTask: new Map(),
   liveTurns: new Map(),
@@ -65,6 +78,7 @@ const state = {
   activeTrails: new Map(),
   requestPhase: new Map(),
   trails: [],
+  roleOrder: [],
   lastProgress: "",
   stopRequested: false,
   focusTask: null,
@@ -75,6 +89,11 @@ const state = {
   dismissedServerError: "",
   focusedRequests: new Set(),
   confirmBypass: false,
+  pinnedRuns: readIdSet("moumou-pinned-runs"),
+  archivedRuns: readIdSet("moumou-archived-runs"),
+  lastArchivedRun: null,
+  undoTimer: null,
+  allRunsCache: [],
 };
 
 const activeOperations = new Map();
@@ -98,10 +117,22 @@ function roleLabel(role, taskId = "") {
   return role || "代理";
 }
 
-function roleTone(role, taskId = "") {
-  if (ROLE_TONES[role]) return ROLE_TONES[role];
-  if (!role && /^t\d+$/.test(taskId)) return "planner";
-  return "builder";
+function syncRoleOrder(tasks) {
+  for (const task of (tasks || [])) {
+    const key = task?.role || task?.id;
+    if (key && !state.roleOrder.includes(key)) state.roleOrder.push(key);
+  }
+}
+
+function roleColorIndex(role, taskId = "", tasks = null) {
+  if (tasks) syncRoleOrder(tasks);
+  const key = String(role || taskId || "default");
+  let idx = state.roleOrder.indexOf(key);
+  if (idx === -1) {
+    state.roleOrder.push(key);
+    idx = state.roleOrder.length - 1;
+  }
+  return idx % ROLE_COUNT;
 }
 
 function eventRoleKey(event, tasks) {
@@ -113,8 +144,8 @@ function eventRoleName(event, tasks) {
   return roleLabel(eventRoleKey(event, tasks), event.task || "");
 }
 
-function eventRoleTone(event, tasks) {
-  return roleTone(eventRoleKey(event, tasks), event.task || "");
+function eventRoleIdx(event, tasks) {
+  return roleColorIndex(eventRoleKey(event, tasks), event.task || "", tasks);
 }
 
 function toolLabel(tool) {
@@ -242,15 +273,25 @@ function apiPath(suffix = "", params = {}) {
   return "/api/runs/" + state.id + suffix + (qs ? "?" + qs : "");
 }
 
-async function api(url, data) {
-  const response = await fetch(url, data === undefined ? {} : {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(data),
-  });
-  const result = await response.json();
+async function api(url, data, method = undefined) {
+  const httpMethod = method || (data === undefined ? "GET" : "POST");
+  const init = {method: httpMethod};
+  if (data !== undefined) {
+    init.headers = {"Content-Type": "application/json"};
+    init.body = JSON.stringify(data);
+  }
+  const response = await fetch(url, init);
+  let result = {};
+  try {
+    result = await response.json();
+  } catch {
+    result = {};
+  }
   if (!response.ok) {
-    throw new Error(typeof result.detail === "string" ? result.detail : "请求无法处理，请检查输入。");
+    const err = new Error(typeof result.detail === "string" ? result.detail : "请求无法处理，请检查输入。");
+    err.status = response.status;
+    err.code = result.code || "";
+    throw err;
   }
   return result;
 }
@@ -413,29 +454,147 @@ function markdownNode(text) {
 
 /* ======================== Session List & Run Lifecycle ======================== */
 
+function updateScrollProgress() {
+  const thread = $("thread");
+  const bar = $("scroll-progress");
+  if (!thread || !bar) return;
+  const max = thread.scrollHeight - thread.clientHeight;
+  const ratio = max > 0 ? Math.min(1, Math.max(0, thread.scrollTop / max)) : 0;
+  bar.style.transform = `scaleX(${ratio})`;
+}
+
+function updateArchivedNote() {
+  const note = $("archived-count-note");
+  const restoreBtn = $("restore-archived-runs");
+  if (!note || !restoreBtn) return;
+  const n = state.archivedRuns.size;
+  note.textContent = n ? `当前已隐藏 ${n} 条归档会话` : "当前无隐藏会话";
+  restoreBtn.disabled = n === 0;
+}
+
+function showUndoToast(title, runId) {
+  state.lastArchivedRun = runId;
+  const toast = $("undo-toast");
+  const bar = $("undo-bar");
+  $("undo-text").textContent = `已归档「${title}」`;
+  toast.hidden = false;
+  bar.style.transition = "none";
+  bar.style.transform = "scaleX(1)";
+  requestAnimationFrame(() => {
+    bar.style.transition = "transform 5000ms linear";
+    bar.style.transform = "scaleX(0)";
+  });
+  clearTimeout(state.undoTimer);
+  state.undoTimer = setTimeout(() => {
+    toast.hidden = true;
+    state.lastArchivedRun = null;
+  }, 5000);
+}
+
+function undoArchive() {
+  if (!state.lastArchivedRun) return;
+  const runId = state.lastArchivedRun;
+  state.archivedRuns.delete(runId);
+  writeIdSet("moumou-archived-runs", state.archivedRuns);
+  state.lastArchivedRun = null;
+  clearTimeout(state.undoTimer);
+  $("undo-toast").hidden = true;
+  renderRunsList();
+  updateArchivedNote();
+  selectRun(runId);
+}
+
+function togglePinRun(runId) {
+  if (state.pinnedRuns.has(runId)) state.pinnedRuns.delete(runId);
+  else state.pinnedRuns.add(runId);
+  writeIdSet("moumou-pinned-runs", state.pinnedRuns);
+  renderRunsList();
+}
+
+function archiveRun(runId, title) {
+  state.archivedRuns.add(runId);
+  state.pinnedRuns.delete(runId);
+  writeIdSet("moumou-archived-runs", state.archivedRuns);
+  writeIdSet("moumou-pinned-runs", state.pinnedRuns);
+  updateArchivedNote();
+  if (state.id === runId) {
+    const nextRun = state.allRunsCache.find((r) => !state.archivedRuns.has(r.id));
+    if (nextRun) selectRun(nextRun.id);
+    else {
+      resetRun(null);
+      localStorage.removeItem("moumou-active-run");
+    }
+  }
+  renderRunsList();
+  showUndoToast(title, runId);
+}
+
+function renderRunsList() {
+  const visible = state.allRunsCache.filter((r) => !state.archivedRuns.has(r.id));
+  visible.sort((a, b) => Number(state.pinnedRuns.has(b.id)) - Number(state.pinnedRuns.has(a.id)));
+  if (!visible.length) {
+    const empty = node("div", undefined, "empty-state");
+    empty.append(
+      node("strong", state.allRunsCache.length ? "会话已全部归档" : "暂无历史会话"),
+      node("span", state.allRunsCache.length ? "可在「设置 → 外观与偏好」中一键恢复归档。" : "在下方输入任务即可开始协作，或展开上方挂载已有运行。"),
+    );
+    $("runs").replaceChildren(empty);
+    return;
+  }
+  $("runs").replaceChildren(...visible.map((run) => {
+    const isPinned = state.pinnedRuns.has(run.id);
+    const el = node("div", undefined, "run-item" + (run.id === state.id ? " selected" : ""));
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+
+    const top = node("div", undefined, "run-item-top");
+    const titleWrap = node("div", undefined, "run-item-title-wrap");
+    if (isPinned) titleWrap.append(node("span", "置顶", "run-item-pin"));
+    const title = node("span", run.title, "run-item-title");
+    title.title = run.title;
+    titleWrap.append(title);
+
+    const actions = node("div", undefined, "row-actions");
+    const pinBtn = node("button", isPinned ? "取消" : "置顶", "row-btn");
+    pinBtn.type = "button";
+    pinBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePinRun(run.id);
+    });
+    const archBtn = node("button", "归档", "row-btn danger");
+    archBtn.type = "button";
+    archBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      archiveRun(run.id, run.title);
+    });
+    actions.append(pinBtn, archBtn);
+    top.append(titleWrap, actions);
+
+    const meta = node("div", undefined, "run-item-meta");
+    meta.append(
+      node("span", "", "status-dot " + statusTone(run.status)),
+      node("span", statusText(run.status)),
+    );
+    el.append(top, meta);
+    el.addEventListener("click", () => selectRun(run.id));
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        selectRun(run.id);
+      }
+    });
+    return el;
+  }));
+}
+
 async function listRuns() {
   const {runs, history_root} = await api("/api/runs");
   const rootEl = $("history-root");
   rootEl.textContent = history_root;
   rootEl.title = history_root;
-  if (!runs.length) {
-    const empty = node("div", undefined, "empty-state");
-    empty.append(node("strong", "暂无历史会话"), node("span", "在下方输入任务即可开始协作，或展开上方挂载已有运行。"));
-    $("runs").replaceChildren(empty);
-    return;
-  }
-  $("runs").replaceChildren(...runs.map((run) => {
-    const el = button("", () => selectRun(run.id), "run-item" + (run.id === state.id ? " selected" : ""));
-    const title = node("span", run.title, "run-item-title");
-    title.title = run.title;
-    const meta = node("span", undefined, "run-item-meta");
-    meta.append(
-      node("span", "", "status-dot " + statusTone(run.status)),
-      node("span", statusText(run.status)),
-    );
-    el.append(title, meta);
-    return el;
-  }));
+  state.allRunsCache = runs || [];
+  renderRunsList();
+  updateArchivedNote();
 }
 
 function isRunActiveStatus(status) {
@@ -461,33 +620,37 @@ function updateComposerModeUI() {
   const compose = $("compose");
   const goalInput = $("goal-input");
   const sendBtn = $("send-task");
+  const sendLabel = sendBtn.querySelector(".btn-label");
   compose.classList.toggle("is-deferred", hasPending);
-  goalInput.rows = hasPending ? 1 : 3;
-  sendBtn.className = hasPending ? "btn-secondary" : "btn-primary";
+  goalInput.rows = hasPending ? 1 : 2;
+  sendBtn.className = hasPending ? "btn-secondary magnetic" : "btn-primary magnetic";
   if (!runningActive || isFollowup) hideComposerConfirm();
 
+  let btnText = "发送任务";
   if (hasPending) {
     goalInput.placeholder = "请先处理上方的确认请求";
-    sendBtn.textContent = "发送新任务";
+    btnText = "发送新任务";
     $("compose-hint").textContent = "当前任务仍在运行，发送将开启新会话";
   } else if (!state.id) {
     goalInput.placeholder = "输入任务目标、限制条件与期望交付物…";
-    sendBtn.textContent = "发送任务";
+    btnText = "发送任务";
     $("compose-hint").textContent = "Ctrl / ⌘ + Enter 发送";
   } else if (isFollowup) {
     const nextIdx = (state.snapshot?.phases?.length || 1) + 1;
     goalInput.placeholder = `输入第 ${nextIdx} 轮追发任务（将继承当前工作区文件与团队记忆）…`;
-    sendBtn.textContent = "继续追发";
+    btnText = "继续追发";
     $("compose-hint").textContent = "将在当前会话内续跑 · Ctrl / ⌘ + Enter 发送";
   } else if (runningActive) {
     goalInput.placeholder = "输入新任务要求（将开启一个全新独立会话）…";
-    sendBtn.textContent = "发送新任务";
+    btnText = "发送新任务";
     $("compose-hint").textContent = "当前任务仍在运行，发送将开启新会话";
   } else {
     goalInput.placeholder = "输入新任务要求（将开启一个全新独立会话）…";
-    sendBtn.textContent = "发送新任务";
+    btnText = "发送新任务";
     $("compose-hint").textContent = state.snapshot?.web ? "将开启全新会话" : "当前为只读历史运行 · 发送将开启新会话";
   }
+  if (sendLabel) sendLabel.textContent = btnText;
+  else sendBtn.textContent = btnText;
 }
 
 function resetRun(id, scenario = "") {
@@ -496,7 +659,7 @@ function resetRun(id, scenario = "") {
   Object.assign(state, {
     id, scenario, stream: null, snapshot: null, pendingKey: "",
     lastDetailKey: "", lastAgentsStructKey: "", lastWorkspaceOwners: "", lastResultsKey: "", lastPhasesKey: "",
-    workspace: null, path: "", trails: [], lastProgress: "",
+    workspace: null, path: "", trails: [], roleOrder: [], lastProgress: "",
     stopRequested: false, focusTask: null, composerMode: "followup",
     serverError: "", localError: "", dismissedServerError: "",
   });
@@ -525,6 +688,7 @@ function resetRun(id, scenario = "") {
   ["scenario", "stop", "run-controls", "focus-bar"].forEach((k) => { $(k).hidden = true; });
   setError();
   updateComposerModeUI();
+  updateScrollProgress();
   if (!id) renderDetail(true);
 }
 
@@ -665,6 +829,7 @@ function ensureWorkTrail(phase, parent, event) {
   toggle.addEventListener("click", () => {
     const open = el.classList.toggle("is-open");
     toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    setTimeout(updateScrollProgress, 260);
   });
 
   const trail = {
@@ -742,9 +907,9 @@ function getOrCreateLiveTurn(event, snapshot) {
   let turn = state.liveTurns.get(reqId);
   if (turn) return turn;
   const roleName = eventRoleName(event, snapshot?.tasks);
-  const rTone = eventRoleTone(event, snapshot?.tasks);
+  const rIdx = eventRoleIdx(event, snapshot?.tasks);
   turn = {
-    reqId, task: event.task || "", roleName, roleTone: rTone,
+    reqId, task: event.task || "", roleName, roleIdx: rIdx,
     thinkingItem: null, thinkingLabel: null, thinkingBody: null, thinkingText: "",
     contentWrap: null, contentCard: null, contentBody: null, contentText: "", cursor: null,
     done: false,
@@ -760,10 +925,11 @@ function handleStreamEvent(event, snapshot, phase, fragment) {
     if (!turn.thinkingItem) {
       const item = node("div", undefined, "trail-item trail-thinking is-live");
       item.dataset.task = turn.task;
+      item.dataset.roleIdx = String(turn.roleIdx);
       if (state.focusTask && turn.task && turn.task !== state.focusTask) item.hidden = true;
       const head = node("div", undefined, "trail-thinking-head");
       const label = node("span", `${turn.roleName} · 思考思路`, "trail-thinking-label");
-      label.dataset.roleTone = turn.roleTone;
+      label.dataset.roleIdx = String(turn.roleIdx);
       const meta = node("span", "思考中…", "trail-thinking-meta");
       head.append(label, meta);
       const body = node("div", "", "trail-thinking-body");
@@ -791,8 +957,9 @@ function handleStreamEvent(event, snapshot, phase, fragment) {
       wrap.dataset.task = turn.task;
       if (state.focusTask && turn.task && turn.task !== state.focusTask) wrap.hidden = true;
       const card = node("div", undefined, "stream-content-card");
+      card.dataset.roleIdx = String(turn.roleIdx);
       const head = node("div", undefined, "stream-role-tag");
-      head.dataset.roleTone = turn.roleTone;
+      head.dataset.roleIdx = String(turn.roleIdx);
       head.append(node("span", "", "status-dot running"), node("span", `${turn.roleName}${turn.task ? " · " + turn.task : ""}`));
       const body = node("div", "", "md-body");
       const cursor = node("span", "", "stream-cursor");
@@ -886,6 +1053,8 @@ function activityHeadline(event, tasks) {
 function buildActivityRow(event, tasks) {
   const row = node("div", undefined, "trail-item tool-row");
   row.dataset.task = event.task || "";
+  const rIdx = eventRoleIdx(event, tasks);
+  row.dataset.roleIdx = String(rIdx);
   if (state.focusTask && event.task && event.task !== state.focusTask) row.hidden = true;
   const head = node("div", undefined, "tool-row-head");
   const main = node("div", undefined, "tool-row-main");
@@ -928,7 +1097,7 @@ function buildActivityRow(event, tasks) {
   }
 
   const badgeEl = node("span", badgeText, badgeCls);
-  if (!isErr) badgeEl.dataset.roleTone = eventRoleTone(event, tasks);
+  if (!isErr) badgeEl.dataset.roleIdx = String(rIdx);
   main.append(badgeEl);
   if (targetText) {
     const tEl = node("span", targetText, "tool-target");
@@ -1068,10 +1237,10 @@ function setFocusTask(taskId) {
   if (focused) {
     const task = (state.snapshot?.tasks || []).find((t) => t.id === focused);
     $("focus-label").textContent = `聚焦：${roleLabel(task?.role, focused)} (${focused})`;
-    $("focus-bar").dataset.roleTone = roleTone(task?.role, focused);
+    $("focus-bar").dataset.roleIdx = String(roleColorIndex(task?.role, focused, state.snapshot?.tasks));
     $("focus-bar").hidden = false;
   } else {
-    delete $("focus-bar").dataset.roleTone;
+    delete $("focus-bar").dataset.roleIdx;
     $("focus-bar").hidden = true;
   }
   for (const act of document.querySelectorAll("#rounds .round-activity")) {
@@ -1092,6 +1261,7 @@ function setFocusTask(taskId) {
     }
   }
   renderDetail(false);
+  updateScrollProgress();
 }
 
 /* ======================== Main Render Loop ======================== */
@@ -1099,6 +1269,7 @@ function setFocusTask(taskId) {
 function render(snapshot) {
   const statusChanged = state.snapshot?.status !== snapshot.status;
   state.snapshot = snapshot;
+  syncRoleOrder(snapshot.tasks);
 
   $("run-title").textContent = snapshot.title;
   const pill = $("run-status");
@@ -1182,6 +1353,7 @@ function render(snapshot) {
   renderDetail();
   liveStatus();
   updateComposerModeUI();
+  updateScrollProgress();
   if (statusChanged) listRuns().catch(() => {});
 }
 
@@ -1395,7 +1567,7 @@ function buildSubagentCard(task) {
       + (isOpen ? " is-open" : ""),
   );
   card.dataset.task = task.id;
-  card.dataset.roleTone = roleTone(task.role, task.id);
+  card.dataset.roleIdx = String(roleColorIndex(task.role, task.id, state.snapshot?.tasks));
 
   const summary = node("button", undefined, "subagent-summary");
   summary.type = "button";
@@ -1464,6 +1636,7 @@ function patchSubagentCard(card, task) {
   if (!refs) return;
   const tone = statusTone(task.status);
   const focused = state.focusTask === task.id;
+  card.dataset.roleIdx = String(roleColorIndex(task.role, task.id, state.snapshot?.tasks));
   card.classList.toggle("running", task.status === "RUNNING");
   card.classList.toggle("focused", focused);
 
@@ -1836,6 +2009,8 @@ function applyTheme(theme) {
   const resolved = theme === "dark" ? "dark" : "light";
   document.documentElement.setAttribute("data-theme", resolved);
   localStorage.setItem("moumou-theme", resolved);
+  $("theme-card-light")?.classList.toggle("active", resolved === "light");
+  $("theme-card-dark")?.classList.toggle("active", resolved === "dark");
 }
 
 function applyLayoutCollapse() {
@@ -1853,6 +2028,9 @@ $("theme-toggle").addEventListener("click", () => {
   const cur = document.documentElement.getAttribute("data-theme");
   applyTheme(cur === "dark" ? "light" : "dark");
 });
+$("theme-card-light")?.addEventListener("click", () => applyTheme("light"));
+$("theme-card-dark")?.addEventListener("click", () => applyTheme("dark"));
+
 $("collapse-left").addEventListener("click", () => {
   localStorage.setItem("moumou-left-collapsed", "1");
   applyLayoutCollapse();
@@ -1869,6 +2047,16 @@ $("toggle-right").addEventListener("click", () => {
 
 $("error-dismiss").addEventListener("click", dismissError);
 $("clear-focus").addEventListener("click", () => setFocusTask(null));
+$("thread").addEventListener("scroll", updateScrollProgress, {passive: true});
+
+$("undo-action").addEventListener("click", undoArchive);
+$("restore-archived-runs")?.addEventListener("click", () => {
+  state.archivedRuns.clear();
+  writeIdSet("moumou-archived-runs", state.archivedRuns);
+  renderRunsList();
+  updateArchivedNote();
+  setSettingsFeedback("已恢复全部已归档历史会话。", "ok");
+});
 
 $("preview-close").addEventListener("click", closePreviewModal);
 $("preview-modal").addEventListener("click", (e) => {
@@ -1890,9 +2078,387 @@ $("preview-copy").addEventListener("click", async () => {
     setError("浏览器未授权剪贴板写入。");
   }
 });
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("preview-modal").hidden) closePreviewModal();
+
+/* ======================== Settings & API Key Management ======================== */
+
+function setSettingsFeedback(message = "", kind = "ok") {
+  const el = $("settings-feedback");
+  if (!el) return;
+  el.textContent = message;
+  el.className = "settings-feedback " + kind;
+  el.hidden = !message;
+}
+
+function switchSettingsTab(tabName) {
+  document.querySelectorAll(".settings-nav-btn").forEach((btn) => {
+    const active = btn.dataset.stab === tabName;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  ["api", "appearance", "guide"].forEach((name) => {
+    const panel = $(`settings-panel-${name}`);
+    if (panel) panel.hidden = name !== tabName;
+  });
+}
+
+function selectedSettingsProfile() {
+  return $("setting-profile-hkgai")?.checked ? "hkgai" : "deepseek";
+}
+
+function syncProfileFields(profileName) {
+  const s = state.settings;
+  if (!s) return;
+  const p = s.profiles[profileName] || s.profiles[s.profile];
+  if (!p) return;
+
+  const statusPill = $("setting-key-status");
+  const curBox = $("setting-current-key-box");
+  const curMask = $("setting-current-key-masked");
+  const curSrc = $("setting-current-key-source");
+  const apiInput = $("setting-api-key");
+
+  if (p.configured) {
+    const src = p.source === "env_file" ? "来自本地 .env" : "来自系统环境变量";
+    statusPill.textContent = `已配置（${src}）`;
+    statusPill.className = "key-status-pill ready";
+    if (curBox && curMask && curSrc) {
+      curBox.hidden = false;
+      curMask.textContent = p.masked_key;
+      curSrc.textContent = `${p.key_env} · ${src}`;
+    }
+    if (apiInput) apiInput.placeholder = `已自动导入 ${p.masked_key}，如需更换请粘贴新密钥`;
+  } else {
+    statusPill.textContent = `未配置（${p.primary_key_env}）`;
+    statusPill.className = "key-status-pill";
+    if (curBox) curBox.hidden = true;
+    if (apiInput) apiInput.placeholder = "粘贴新的 API Key（仅在本机脱敏保存，不回传明文）";
+  }
+  $("setting-delete-llm").hidden = !p.in_env_file;
+
+  const baseEl = $("setting-base-url");
+  baseEl.placeholder = p.default_base_url;
+  baseEl.value = p.base_url !== p.default_base_url ? p.base_url : "";
+
+  const modelEl = $("setting-model");
+  modelEl.placeholder = p.default_model;
+  modelEl.value = p.model !== p.default_model ? p.model : "";
+
+  $("setting-default-effort").value = p.reasoning_effort || "auto";
+}
+
+function syncSettingsUI() {
+  const s = state.settings;
+  if (!s) return;
+
+  $("setup-banner").hidden = Boolean(s.ready);
+  $("settings-status-dot").classList.toggle("needs-key", !s.ready);
+  const activeSpec = s.profiles[s.profile];
+  $("settings-status-label").textContent = s.ready
+    ? (s.profile === "deepseek" ? "DeepSeek" : "HKGAI")
+    : "需配密钥";
+
+  for (const pname of ["deepseek", "hkgai"]) {
+    const badge = $(`profile-badge-${pname}`);
+    const info = s.profiles?.[pname];
+    if (badge && info) {
+      badge.textContent = info.configured ? `已导入 ${info.masked_key}` : "未配置";
+      badge.className = "profile-key-badge" + (info.configured ? " ready" : "");
+    }
+  }
+
+  $("setting-profile-hkgai").checked = s.profile === "hkgai";
+  $("setting-profile-deepseek").checked = s.profile === "deepseek";
+  syncProfileFields(s.profile);
+
+  const searchPill = $("setting-search-status");
+  const searchInput = $("setting-serpapi-key");
+  if (s.search?.configured) {
+    const src = s.search.source === "env_file" ? "本地 .env" : "系统环境变量";
+    searchPill.textContent = `已配置 · ${s.search.masked_key}（${src}）`;
+    searchPill.className = "key-status-pill ready";
+    if (searchInput) searchInput.placeholder = `已自动导入 ${s.search.masked_key}，如需更换请粘贴新密钥`;
+  } else {
+    searchPill.textContent = "未配置（可选）";
+    searchPill.className = "key-status-pill";
+    if (searchInput) searchInput.placeholder = "可选：输入 SerpApi Key";
+  }
+  $("setting-delete-search").hidden = !s.search?.in_env_file;
+
+  const sb = $("setting-sandbox-badge");
+  if (sb) {
+    sb.textContent = s.approval_mode === "manual"
+      ? "手动审批模式"
+      : (s.sandbox_available ? "工作区沙箱已启用" : "本机标准模式（未开启沙箱）");
+  }
+  updateArchivedNote();
+  if (activeSpec) {
+    $("settings-env-note").textContent = `仅本机写入 ${s.env_file_name} (0600)`;
+  }
+}
+
+async function loadSettings() {
+  try {
+    state.settings = await api("/api/settings");
+    syncSettingsUI();
+  } catch {
+    // Do not interrupt historical run viewing if settings probe fails silently.
+  }
+}
+
+function openSettingsModal(tab = "api", bannerMsg = "", bannerKind = "ok") {
+  switchSettingsTab(tab);
+  setSettingsFeedback(bannerMsg, bannerKind);
+  if (state.settings) syncSettingsUI();
+  $("settings-modal").hidden = false;
+  if (tab === "api") {
+    requestAnimationFrame(() => $("setting-api-key")?.focus());
+  }
+}
+
+function closeSettingsModal() {
+  $("settings-modal").hidden = true;
+  setSettingsFeedback();
+}
+
+$("open-settings").addEventListener("click", () => openSettingsModal("api"));
+$("setup-banner-btn").addEventListener("click", () => openSettingsModal("api", "请粘贴并保存当前模型服务商的 API Key，保存后即可发送任务。", "warn"));
+$("settings-close").addEventListener("click", closeSettingsModal);
+$("settings-modal").addEventListener("click", (e) => {
+  if (e.target === $("settings-modal")) closeSettingsModal();
 });
+document.querySelectorAll(".settings-nav-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchSettingsTab(btn.dataset.stab));
+});
+["setting-profile-hkgai", "setting-profile-deepseek"].forEach((id) => {
+  $(id).addEventListener("change", () => syncProfileFields(selectedSettingsProfile()));
+});
+
+function wireSecretToggle(inputId, btnId) {
+  const input = $(inputId);
+  const btn = $(btnId);
+  btn.addEventListener("click", () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    btn.textContent = show ? "隐藏" : "显示";
+  });
+}
+wireSecretToggle("setting-api-key", "setting-api-key-toggle");
+wireSecretToggle("setting-serpapi-key", "setting-serpapi-toggle");
+
+$("settings-save").addEventListener("click", async () => {
+  const saveBtn = $("settings-save");
+  const profile = selectedSettingsProfile();
+  const payload = {
+    profile,
+    base_url: $("setting-base-url").value.trim(),
+    model: $("setting-model").value.trim(),
+    reasoning_effort: $("setting-default-effort").value,
+  };
+  const apiKey = $("setting-api-key").value.trim();
+  const searchKey = $("setting-serpapi-key").value.trim();
+  if (apiKey) payload.api_key = apiKey;
+  if (searchKey) payload.serpapi_api_key = searchKey;
+
+  saveBtn.disabled = true;
+  try {
+    state.settings = await api("/api/settings", payload, "PUT");
+    // Immediately wipe raw secrets from DOM inputs after secure write
+    $("setting-api-key").value = "";
+    $("setting-serpapi-key").value = "";
+    $("setting-api-key").type = "password";
+    $("setting-api-key-toggle").textContent = "显示";
+    $("setting-serpapi-key").type = "password";
+    $("setting-serpapi-toggle").textContent = "显示";
+    syncSettingsUI();
+    setSettingsFeedback("配置已安全保存至本地并热生效，新任务将立即使用当前设置。", "ok");
+  } catch (failure) {
+    setSettingsFeedback(failure.message, "err");
+  } finally {
+    saveBtn.disabled = false;
+  }
+});
+
+$("settings-test").addEventListener("click", async () => {
+  const btn = $("settings-test");
+  btn.disabled = true;
+  setSettingsFeedback("正在验证服务端点与 API Key 连通性…", "warn");
+  try {
+    const res = await api("/api/settings/test", {
+      profile: selectedSettingsProfile(),
+      base_url: $("setting-base-url").value.trim() || null,
+      api_key: $("setting-api-key").value.trim() || null,
+    });
+    setSettingsFeedback(res.message, res.ok ? "ok" : "err");
+  } catch (failure) {
+    setSettingsFeedback(failure.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("setting-delete-llm").addEventListener("click", async () => {
+  const pName = selectedSettingsProfile();
+  const keyEnv = state.settings?.profiles?.[pName]?.key_env;
+  if (!keyEnv) return;
+  try {
+    const res = await api(`/api/settings/keys/${encodeURIComponent(keyEnv)}`, undefined, "DELETE");
+    state.settings = res;
+    syncSettingsUI();
+    const note = res.still_in_env
+      ? "已从本地 .env 移除密钥（注意：当前启动终端的环境变量中仍保留该 Key，若需彻底禁用请同时清理启动终端环境）。"
+      : "已彻底从本地 .env 删除该 API Key。";
+    setSettingsFeedback(note, res.still_in_env ? "warn" : "ok");
+  } catch (failure) {
+    setSettingsFeedback(failure.message, "err");
+  }
+});
+
+$("setting-delete-search").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/settings/keys/SERPAPI_API_KEY", undefined, "DELETE");
+    state.settings = res;
+    syncSettingsUI();
+    setSettingsFeedback("已从本地 .env 移除联网搜索密钥 SERPAPI_API_KEY。", "ok");
+  } catch (failure) {
+    setSettingsFeedback(failure.message, "err");
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!$("settings-modal").hidden) closeSettingsModal();
+    else if (!$("preview-modal").hidden) closePreviewModal();
+  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && state.lastArchivedRun) {
+    const activeEl = document.activeElement;
+    if (!activeEl || !["INPUT", "TEXTAREA"].includes(activeEl.tagName)) {
+      e.preventDefault();
+      undoArchive();
+    }
+  }
+});
+
+/* ======================== Interactive Magnetic Robot, Backlight & Magnetic CTAs ======================== */
+
+function initDesktopMicroInteractions() {
+  const canHover = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const robot = $("brand-robot");
+  const eyes = $("robot-eyes");
+
+  if (robot) {
+    let boopTimer = null;
+    let blinkTimer = null;
+    robot.addEventListener("click", () => {
+      robot.classList.remove("is-boop", "blink-single", "blink-double", "blink-wink");
+      void robot.offsetWidth;
+      robot.classList.add("is-boop");
+      clearTimeout(boopTimer);
+      boopTimer = setTimeout(() => robot.classList.remove("is-boop"), 360);
+
+      // 75% probability to play one of three expressive blinks when clicked
+      if (Math.random() < 0.75) {
+        const modes = ["blink-single", "blink-double", "blink-wink"];
+        const pick = modes[Math.floor(Math.random() * modes.length)];
+        robot.classList.add(pick);
+        clearTimeout(blinkTimer);
+        blinkTimer = setTimeout(() => robot.classList.remove(pick), 480);
+      }
+    });
+  }
+
+  if (!canHover || reducedMotion) return;
+
+  let tx = window.innerWidth * 0.5;
+  let ty = window.innerHeight * 0.28;
+  let cx = tx;
+  let cy = ty;
+  let ex = 0;
+  let ey = 0;
+  let pointerInside = true;
+  let rafId = 0;
+
+  function tickPointerMotion() {
+    cx += (tx - cx) * 0.14;
+    cy += (ty - cy) * 0.14;
+    document.documentElement.style.setProperty("--mx", cx.toFixed(1) + "px");
+    document.documentElement.style.setProperty("--my", cy.toFixed(1) + "px");
+
+    let eyeMoving = false;
+    if (robot && eyes) {
+      let targetEx = 0;
+      let targetEy = 0;
+      if (pointerInside) {
+        const rect = robot.getBoundingClientRect();
+        if (rect.width > 0) {
+          const rx = rect.left + rect.width / 2;
+          const ry = rect.top + rect.height / 2;
+          const dx = tx - rx;
+          const dy = ty - ry;
+          const dist = Math.hypot(dx, dy, 120);
+          targetEx = Math.max(-2.0, Math.min(2.0, (dx / dist) * 2.4));
+          targetEy = Math.max(-1.5, Math.min(1.5, (dy / dist) * 1.9));
+        }
+      }
+      ex += (targetEx - ex) * 0.18;
+      ey += (targetEy - ey) * 0.18;
+      eyes.style.transform = `translate3d(${ex.toFixed(2)}px, ${ey.toFixed(2)}px, 0)`;
+      eyeMoving = Math.abs(targetEx - ex) > 0.03 || Math.abs(targetEy - ey) > 0.03;
+    }
+
+    if (Math.abs(tx - cx) > 0.4 || Math.abs(ty - cy) > 0.4 || eyeMoving) {
+      rafId = requestAnimationFrame(tickPointerMotion);
+    } else {
+      rafId = 0;
+    }
+  }
+
+  function schedulePointerTick() {
+    if (!rafId) rafId = requestAnimationFrame(tickPointerMotion);
+  }
+
+  window.addEventListener("pointermove", (e) => {
+    pointerInside = true;
+    tx = e.clientX;
+    ty = e.clientY;
+    schedulePointerTick();
+  }, {passive: true});
+
+  document.addEventListener("mouseleave", () => {
+    pointerInside = false;
+    schedulePointerTick();
+  });
+
+  if (robot) {
+    robot.addEventListener("pointermove", (e) => {
+      const r = robot.getBoundingClientRect();
+      const dx = Math.max(-6, Math.min(6, ((e.clientX - r.left) / r.width - 0.5) * 12));
+      const dy = Math.max(-6, Math.min(6, ((e.clientY - r.top) / r.height - 0.5) * 12));
+      robot.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+    });
+    robot.addEventListener("pointerleave", () => {
+      robot.style.transform = "";
+    });
+  }
+
+  document.querySelectorAll(".magnetic").forEach((btn) => {
+    btn.addEventListener("pointermove", (e) => {
+      if (btn.disabled) return;
+      const r = btn.getBoundingClientRect();
+      const label = btn.querySelector(".btn-label");
+      const dx = Math.max(-8, Math.min(8, ((e.clientX - r.left) / r.width - 0.5) * 16));
+      const dy = Math.max(-5, Math.min(5, ((e.clientY - r.top) / r.height - 0.5) * 10));
+      btn.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+      if (label) label.style.transform = `translate3d(${(dx * 0.35).toFixed(1)}px, ${(dy * 0.35).toFixed(1)}px, 0)`;
+    });
+    btn.addEventListener("pointerleave", () => {
+      btn.style.transform = "";
+      const label = btn.querySelector(".btn-label");
+      if (label) label.style.transform = "";
+    });
+  });
+}
+
+initDesktopMicroInteractions();
 
 document.querySelectorAll(".starter-card").forEach((card) => {
   card.addEventListener("click", () => {
@@ -1940,17 +2506,19 @@ const effortPicker = $("effort-picker");
 const effortTrigger = $("effort-trigger");
 const effortCurrent = $("effort-current");
 const EFFORT_LABELS = {
+  auto: "自动",
   none: "关闭（极速）",
-  low: "轻度（推荐）",
+  low: "轻度",
   high: "深度",
   max: "最强",
 };
 
-function setEffortValue(val) {
+function setEffortValue(val, persist = true) {
   if (!EFFORT_LABELS[val]) return;
   effortSelect.value = val;
   effortCurrent.textContent = EFFORT_LABELS[val];
-  localStorage.setItem("moumou-reasoning-effort", val);
+  effortPicker.dataset.effort = val;
+  if (persist) localStorage.setItem("moumou-reasoning-effort-v2", val);
   document.querySelectorAll(".effort-option").forEach((opt) => {
     const selected = opt.dataset.value === val;
     opt.classList.toggle("selected", selected);
@@ -1963,8 +2531,8 @@ function setEffortOpen(open) {
   effortTrigger.setAttribute("aria-expanded", open ? "true" : "false");
 }
 
-const savedEffort = localStorage.getItem("moumou-reasoning-effort");
-setEffortValue(savedEffort && EFFORT_LABELS[savedEffort] ? savedEffort : effortSelect.value);
+const savedEffort = localStorage.getItem("moumou-reasoning-effort-v2");
+setEffortValue(savedEffort && EFFORT_LABELS[savedEffort] ? savedEffort : effortSelect.value, false);
 
 effortTrigger.addEventListener("click", (e) => {
   e.stopPropagation();
@@ -2013,6 +2581,12 @@ $("compose").addEventListener("submit", async (e) => {
   const input = $("goal-input");
   const submitted = input.value;
   if (!submitted.trim()) return;
+
+  if (state.settings && !state.settings.ready) {
+    openSettingsModal("api", "请先填写并保存当前模型服务商的 API Key，配置完成后即可发起任务。", "warn");
+    return;
+  }
+
   const doFollowup = Boolean(state.id && state.snapshot?.can_followup && state.composerMode === "followup");
   const runningActive = Boolean(state.id && isRunActiveStatus(state.snapshot?.status));
   if (!doFollowup && runningActive && !state.confirmBypass) {
@@ -2026,7 +2600,7 @@ $("compose").addEventListener("submit", async (e) => {
     if (doFollowup) {
       await api(apiPath("/followup"), {
         goal: submitted,
-        reasoning_effort: effortSelect.value,
+        reasoning_effort: effortSelect.value === "auto" ? null : effortSelect.value,
       });
       if (input.value === submitted) input.value = "";
       const snap = await api(apiPath());
@@ -2035,14 +2609,19 @@ $("compose").addEventListener("submit", async (e) => {
     } else {
       const {id} = await api("/api/runs", {
         goal: submitted,
-        reasoning_effort: effortSelect.value,
+        reasoning_effort: effortSelect.value === "auto" ? null : effortSelect.value,
       });
       if (input.value === submitted) input.value = "";
       await selectRun(id);
     }
     setError();
   } catch (failure) {
-    setError(failure.message);
+    if (failure.code === "missing_api_key") {
+      await loadSettings();
+      openSettingsModal("api", failure.message, "warn");
+    } else {
+      setError(failure.message);
+    }
   } finally {
     submit.disabled = false;
   }
@@ -2067,8 +2646,14 @@ $("open-run").addEventListener("submit", async (e) => {
 });
 
 setInterval(liveStatus, 1000);
+loadSettings();
 listRuns().then(() => {
   const saved = localStorage.getItem("moumou-active-run");
-  if (saved) selectRun(saved);
-  else renderDetail(true);
+  const exists = saved && state.allRunsCache.some((r) => r.id === saved);
+  if (exists && !state.archivedRuns.has(saved)) {
+    selectRun(saved);
+  } else {
+    if (saved && !exists) localStorage.removeItem("moumou-active-run");
+    resetRun(null);
+  }
 }).catch((failure) => setError(failure.message));

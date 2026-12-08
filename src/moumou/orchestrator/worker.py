@@ -16,6 +16,7 @@ import os
 import shutil
 import uuid
 from collections import defaultdict, deque
+from collections.abc import Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from inspect import signature
@@ -70,6 +71,26 @@ _CONCURRENT_TOOLS = frozenset({
 def _tool_result_errored(result: ToolResult) -> bool:
     """Return True when a tool call failed or exited non-zero."""
     return (not result.ok) or (result.exit_code not in (None, 0))
+
+
+def _detect_turn_cycle(
+    history: Sequence[tuple[tuple[str, str], ...]],
+    max_period: int = 3,
+) -> tuple[int, int]:
+    """Return ``(period, consecutive_repeats)`` for the shortest repeating suffix, or ``(0, 1)``."""
+    n = len(history)
+    for period in range(1, max_period + 1):
+        if n < 2 * period:
+            continue
+        unit = history[n - period : n]
+        repeats = 1
+        pos = n - 2 * period
+        while pos >= 0 and history[pos : pos + period] == unit:
+            repeats += 1
+            pos -= period
+        if repeats >= 2:
+            return period, repeats
+    return 0, 1
 
 
 class ContextCapacityError(RuntimeError):
@@ -540,8 +561,7 @@ class TaskRunner:
         )
         rejected_recoveries = defaultdict(int)
         last_turn_had_error = False
-        last_turn_sig: tuple[tuple[str, str], ...] | None = None
-        repeat_turn_count = 0
+        recent_turn_sigs: deque[tuple[tuple[str, str], ...]] = deque(maxlen=12)
 
         for step in range(attempted + 1, node.budget.max_steps + 1):
             seconds = self.execution_remaining(node_clock)
@@ -644,8 +664,8 @@ class TaskRunner:
                     "step": step,
                 }
                 if (repairing or last_turn_had_error
-                        or (teacher_root and (getattr(node, "wakeups", 0) > 0
-                                              or getattr(node, "retries", 0) > 0))):
+                        or getattr(node, "retries", 0) > 0
+                        or (node.parent_id is None and getattr(node, "wakeups", 0) > 0)):
                     stream_ctx["reasoning_effort_override"] = "low"
                 stream_token = STREAM_CONTEXT.set(stream_ctx)
                 try:
@@ -696,11 +716,43 @@ class TaskRunner:
                 (c.name, json.dumps(c.args, sort_keys=True, ensure_ascii=False))
                 for c in tool_calls
             )
-            if turn_sig == last_turn_sig:
-                repeat_turn_count += 1
-            else:
-                last_turn_sig = turn_sig
-                repeat_turn_count = 1
+            recent_turn_sigs.append(turn_sig)
+            cycle_period, cycle_repeats = _detect_turn_cycle(list(recent_turn_sigs))
+            if (
+                ((cycle_period == 1 and cycle_repeats >= 4)
+                 or (cycle_period >= 2 and cycle_repeats >= 3))
+                and not any(c.name in {"submit_result", "report_blocked", "ask_human"}
+                            for c in tool_calls)
+            ):
+                block_msg = (
+                    f"Blocked repeating {cycle_period}-step tool cycle ({cycle_repeats}x) "
+                    "with identical arguments/content. Make a genuinely different edit/action "
+                    "or call submit_result / report_blocked."
+                )
+                for call in tool_calls:
+                    ctx.add_tool_result(
+                        call.id,
+                        ToolResult(ok=False, error="repeating_tool_cycle", stderr=block_msg),
+                        tool_name=call.name,
+                        workspace=workspace,
+                        limit=self._tool_result_chars(),
+                    )
+                self.trace.record(
+                    task_id=node.id,
+                    kind="task",
+                    name="tool_cycle_blocked",
+                    agent_id=agent.id,
+                    period=cycle_period,
+                    repeats=cycle_repeats,
+                    tools=[c.name for c in tool_calls],
+                )
+                ctx.inject_steering([
+                    f"Stop repeating the exact same {cycle_period}-step tool cycle "
+                    f"({', '.join(c.name for c in tool_calls)}). Fix the root cause with a "
+                    "genuinely different edit/action, call submit_result, or call report_blocked.",
+                ])
+                last_turn_had_error = True
+                continue
             call_idx = 0
             while call_idx < len(tool_calls):
                 call = tool_calls[call_idx]
@@ -874,12 +926,18 @@ class TaskRunner:
                         node, role, agent, deliveries, hits, reason="after_recorded_answer",
                         qa_hint=qa_hint,
                     ))
-            if repeat_turn_count >= 2:
+            if cycle_repeats >= 2:
                 turn_had_error = True
-            if repeat_turn_count >= 3:
+            if (cycle_period == 1 and cycle_repeats >= 3) or (cycle_period >= 2 and cycle_repeats >= 2):
+                cycle_names = " -> ".join(
+                    "+".join(name for name, _args in unit)
+                    for unit in list(recent_turn_sigs)[-cycle_period:]
+                )
                 ctx.inject_steering([
-                    "You just repeated the exact same tool call(s). Stop repeating; "
-                    "take the next distinct action, apply a different fix, or call submit_result.",
+                    f"You are repeating the same {cycle_period}-step tool-call cycle "
+                    f"({cycle_repeats}x: {cycle_names}). Stop repeating with identical "
+                    "content/arguments; make a genuinely different edit, fix the root cause, "
+                    "or call submit_result.",
                 ])
             last_turn_had_error = turn_had_error
 
@@ -1232,6 +1290,29 @@ class TaskRunner:
             except ValueError as exc:
                 raise InvalidResultFiles(f"acceptance check {index}: {exc}") from exc
         inputs = self._acceptance_inputs(node, workspace, result)
+        if self.repo.targeted_recovery and node.parent_id is not None and node.acceptance:
+            jail = LocalJail(workspace)
+            declared_set = set(inputs.declared)
+            helper_set = set(_declared_artifacts(workspace, result.acceptance_files))
+            missing_declared: list[str] = []
+            for item in node.acceptance:
+                if item.kind not in {"file_exists", "file_contains", "json_key"}:
+                    continue
+                try:
+                    target_path = jail.resolve_artifact(item.target)
+                except (OSError, ValueError, PermissionError):
+                    continue
+                if not target_path.is_file():
+                    continue
+                rel = jail.relative(target_path)
+                if rel not in inputs.upstream and rel not in declared_set and rel not in helper_set:
+                    if rel not in missing_declared:
+                        missing_declared.append(rel)
+            if missing_declared:
+                raise InvalidResultFiles(
+                    "submit_result(files=[...]) must include the deliverable file(s) checked by "
+                    f"your acceptance criteria so downstream tasks receive them: {sorted(missing_declared)}"
+                )
         self._validate_delivery(node, workspace, result)
         data = {path: content for path, (content, _) in inputs.upstream.items()} | inputs.own
         checked = {path: hashlib.sha256(content).hexdigest() for path, content in data.items()}

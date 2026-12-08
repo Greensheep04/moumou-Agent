@@ -10,18 +10,28 @@ import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from threading import Lock
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from moumou.config import normalize_reasoning_effort
+from moumou.config import LLM_PROFILES, normalize_reasoning_effort
 from moumou.contracts import HumanResponse
 from moumou.eval.artifacts import atomic_json, utc_now
 from moumou.eval.session_evidence import sanitize_evidence
+from moumou.sandbox.workspace import workspace_sandbox_available
 from moumou.ui.session import FileSession, SessionNotReady, StaleRequest
-from moumou.web import KEY_NAMES, runtime_config
+from moumou.web import (
+    KEY_NAMES,
+    MANAGEABLE_PUBLIC_KEYS,
+    MANAGEABLE_SECRET_KEYS,
+    read_env_file,
+    resolve_effective_public_settings,
+    runtime_config,
+    write_env_updates,
+)
 from moumou.web.view import (
     ACTIVE,
     LIVE_TAIL,
@@ -61,6 +71,21 @@ class Answer(BaseModel):
     response: HumanResponse
 
 
+class SettingsUpdate(BaseModel):
+    profile: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None
+    api_key: str | None = None
+    serpapi_api_key: str | None = None
+
+
+class TestConnectionRequest(BaseModel):
+    profile: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+
+
 class RunStore:
     def __init__(self, runs: Path, history: Path, env_file: Path, *, approval_mode: str = "auto"):
         self.runs = runs.resolve()
@@ -71,9 +96,125 @@ class RunStore:
         self.catalog = self.runs / "catalog.json"
         self.imported = read_json(self.catalog) if self.catalog.is_file() else {}
         self.catalog_lock = Lock()
+        self.settings_lock = Lock()
         self.processes: dict[str, subprocess.Popen] = {}
+        self._seen_secrets: set[str] = set()
+        self.refresh_secrets()
+
+    @property
+    def secret_values(self) -> tuple[str, ...]:
+        with self.settings_lock:
+            return tuple(self._seen_secrets)
+
+    def refresh_secrets(self) -> None:
         values = runtime_config(self.env_file)
-        self.secret_values = tuple(values[key] for key in KEY_NAMES if values[key])
+        with self.settings_lock:
+            for key in KEY_NAMES:
+                val = values.get(key, "")
+                if val:
+                    self._seen_secrets.add(val)
+
+    def is_ready(self) -> bool:
+        with self.settings_lock:
+            return bool(resolve_effective_public_settings(self.env_file)["ready"])
+
+    def settings_payload(self) -> dict:
+        with self.settings_lock:
+            data = resolve_effective_public_settings(self.env_file)
+        sandbox_ok = workspace_sandbox_available()
+        return {
+            **data,
+            "approval_mode": self.approval_mode,
+            "sandbox_available": sandbox_ok,
+        }
+
+    def update_settings(self, patch: SettingsUpdate) -> dict:
+        with self.settings_lock:
+            current = resolve_effective_public_settings(self.env_file)
+            target_profile = (patch.profile or current["profile"]).strip()
+            if target_profile not in LLM_PROFILES:
+                raise ValueError(f"不支持的模型配置项：{target_profile}")
+
+            upper = target_profile.upper()
+            spec = LLM_PROFILES[target_profile]
+            env_updates: dict[str, str | None] = {}
+            if patch.profile is not None:
+                env_updates["MOUMOU_LLM_PROFILE"] = target_profile
+
+            if patch.base_url is not None:
+                burl = patch.base_url.strip()
+                if burl:
+                    parsed = urlparse(burl)
+                    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                        raise ValueError("接口地址（Base URL）必须以 http:// 或 https:// 开头并包含主机名。")
+                    env_updates[f"MOUMOU_{upper}_BASE_URL"] = burl if burl != spec.base_url else None
+                else:
+                    env_updates[f"MOUMOU_{upper}_BASE_URL"] = None
+
+            if patch.model is not None:
+                model_id = patch.model.strip()
+                if model_id and model_id != spec.model:
+                    env_updates[f"MOUMOU_{upper}_MODEL"] = model_id
+                else:
+                    env_updates[f"MOUMOU_{upper}_MODEL"] = None
+
+            if patch.reasoning_effort is not None:
+                raw_effort = patch.reasoning_effort.strip().lower()
+                if not raw_effort or raw_effort == "auto":
+                    env_updates[f"MOUMOU_{upper}_REASONING_EFFORT"] = None
+                else:
+                    normalized = normalize_reasoning_effort(raw_effort)
+                    env_updates[f"MOUMOU_{upper}_REASONING_EFFORT"] = normalized
+
+            if patch.api_key is not None:
+                cleaned_key = patch.api_key.strip()
+                if cleaned_key:
+                    self._seen_secrets.add(cleaned_key)
+                    env_updates[spec.api_key_env[0]] = cleaned_key
+
+            if patch.serpapi_api_key is not None:
+                cleaned_search = patch.serpapi_api_key.strip()
+                if cleaned_search:
+                    self._seen_secrets.add(cleaned_search)
+                    env_updates["SERPAPI_API_KEY"] = cleaned_search
+
+            if env_updates:
+                write_env_updates(self.env_file, env_updates)
+
+        self.refresh_secrets()
+        return self.settings_payload()
+
+    def delete_key(self, key_name: str) -> dict:
+        if key_name not in MANAGEABLE_SECRET_KEYS:
+            raise ValueError("不允许删除此密钥字段。")
+        with self.settings_lock:
+            write_env_updates(self.env_file, {key_name: None})
+        self.refresh_secrets()
+        payload = self.settings_payload()
+        payload["still_in_env"] = bool(os.environ.get(key_name))
+        return payload
+
+    def resolve_test_target(self, req: TestConnectionRequest) -> tuple[str, str, str]:
+        with self.settings_lock:
+            public = resolve_effective_public_settings(self.env_file)
+            profile_name = (req.profile or public["profile"]).strip()
+            if profile_name not in LLM_PROFILES:
+                raise ValueError(f"不支持的模型配置项：{profile_name}")
+            spec = LLM_PROFILES[profile_name]
+            base_url = (req.base_url or "").strip() or public["profiles"][profile_name]["base_url"]
+            parsed = urlparse(base_url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("接口地址格式无效。")
+            candidate = (req.api_key or "").strip()
+            if candidate:
+                self._seen_secrets.add(candidate)
+                key = candidate
+            else:
+                values = runtime_config(self.env_file)
+                key = next((values.get(name, "") for name in spec.api_key_env if values.get(name)), "")
+            if not key:
+                raise ValueError("请先输入或保存 API Key 再测试连接。")
+            return profile_name, base_url.rstrip("/"), key
 
     def locate(self, run_id: str) -> Path:
         if not ID.fullmatch(run_id):
@@ -108,12 +249,17 @@ class RunStore:
         stop_file = root / ".stop"
         if stop_file.exists():
             stop_file.unlink(missing_ok=True)
+        child_env = os.environ.copy()
+        file_vals = read_env_file(self.env_file)
+        for key_name in MANAGEABLE_PUBLIC_KEYS:
+            if key_name in file_vals:
+                child_env.pop(key_name, None)
         with (root / "worker.log").open("ab") as output:
             self.processes[run_id] = subprocess.Popen(
                 [sys.executable, "-m", "moumou.web.worker", str(root), str(self.env_file),
                  "--approval-mode", self.approval_mode, "--phase", phase],
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                start_new_session=True,
+                start_new_session=True, env=child_env,
             )
 
     def start(self, goal: str, reasoning_effort: str | None = None) -> str:
@@ -445,12 +591,58 @@ def create_app(
     def style():
         return FileResponse(STATIC / "app.css", media_type="text/css")
 
+    @app.get("/api/settings")
+    def get_settings():
+        return store.settings_payload()
+
+    @app.put("/api/settings")
+    def put_settings(patch: SettingsUpdate):
+        return store.update_settings(patch)
+
+    @app.delete("/api/settings/keys/{key_name}")
+    def delete_secret_key(key_name: str):
+        return store.delete_key(key_name)
+
+    @app.post("/api/settings/test")
+    async def test_connection(req: TestConnectionRequest):
+        _profile, base_url, api_key = store.resolve_test_target(req)
+        scrub = tuple({*store.secret_values, api_key})
+        transport = getattr(store, "_test_transport", None)
+        client_kwargs: dict = {
+            "timeout": httpx.Timeout(connect=5.0, read=6.0, write=5.0, pool=5.0),
+        }
+        if transport is not None:
+            client_kwargs["transport"] = transport
+        try:
+            async with httpx.AsyncClient(**client_kwargs) as client:
+                resp = await client.get(
+                    f"{base_url}/models",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                )
+            if resp.status_code == 200:
+                return {"ok": True, "message": "连接成功，API Key 与服务端点验证有效。"}
+            if resp.status_code in (401, 403):
+                return {"ok": False, "message": f"鉴权失败（HTTP {resp.status_code}），请检查 API Key 是否正确或已过期。"}
+            if resp.status_code in (404, 405):
+                return {"ok": True, "message": "服务端点可达且未返回鉴权错误（该端点未开放 /models 列表）。"}
+            return {"ok": False, "message": f"连接返回异常状态 HTTP {resp.status_code}，请核对接口地址与配额。"}
+        except httpx.TimeoutException:
+            return {"ok": False, "message": "连接超时，请检查本机网络或代理设置。"}
+        except httpx.HTTPError as exc:
+            detail = sanitize_evidence(str(exc), scrub)
+            return {"ok": False, "message": f"网络请求失败：{detail}"}
+
     @app.get("/api/runs")
     def list_runs():
         return {"runs": store.labels(), "history_root": str(store.history)}
 
     @app.post("/api/runs", status_code=201)
     def start(task: NewTask):
+        if not store.is_ready():
+            return JSONResponse(
+                {"detail": "尚未配置当前模型服务的 API Key，请先在「设置」中配置密钥。", "code": "missing_api_key"},
+                status_code=400,
+            )
         return {"id": store.start(task.goal, reasoning_effort=task.reasoning_effort)}
 
     @app.post("/api/runs/{run_id}/followup", status_code=201)
