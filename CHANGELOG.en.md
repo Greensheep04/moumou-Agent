@@ -4,6 +4,25 @@
 
 [简体中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
+## 2026-12-08 · v2.1 Architecture Optimization & End-to-End Speedup
+
+### Key Improvements
+- Set default reasoning effort to `none`, escalating automatically only on error or repair turns
+- Optimized search and source-fetch HTTP connection pooling, proxy forwarding, and fail-fast timeouts
+- Refined source pagination windows and large-file truncation handling to eliminate blind retries
+- Streamlined parallel team workflows, lean subtask acceptance checks, and fast closeout while blocking no-op/repeat loops
+
+### Runtime Comparison (v2.0 → v2.1)
+- **Scenario 1 (Software Engineering)**: `12.98 min → 4.89 min` (Task 1: `5.44 min → 1.37 min`; Task 2: `7.54 min → 3.52 min`)
+- **Scenario 2 (Newsroom)**: `13.29 min → 4.57 min` (Task 1: `6.50 min → 1.95 min`; Task 2: `6.79 min → 2.62 min`)
+- **Scenario 3 (Securities Fund)**: `17.59 min → 4.61 min` (Task 1: `5.24 min → 2.59 min`; Task 2: `12.35 min → 2.01 min`)
+- **Total across 3 Scenarios**: `43.86 min → 14.07 min` (**3.12× faster** overall)
+- **Final Test (Campus Accessibility News Report)**: `1.05 min` (62.85s)
+
+> For module-level changes and detailed benchmarks, see [v2.1 Speedup Technical Report](docs/SPEEDUP-R7-UPDATE.md).
+
+---
+
 ## 2026-12-01 · Web UI Interaction Logic & Visual Polish
 
 - Persistent error banner and inline card validation

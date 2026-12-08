@@ -1,4 +1,4 @@
-# R7 全链路深度提速与稳定性修复报告（全场景压入 5 分钟内）
+# v2.1（R7）全链路深度提速与模块改造技术文档
 
 > **摘要**：在保持原有 Multi-Agent Harness 核心架构（独立沙箱、不可变产物快照、真实联网溯源、人工澄清/验收、长期记忆）与官方模型 `deepseek-flash` 完全不变的前提下，本项目完成了新一轮系统性提速改造（**R7**，本地提交 `cc2bb6b` → `dd2ce50`，共 14 个原子提交）。  
 > **实测结果**：教师评测 **Mid Test 三大场景（每场景含 2 个连续依赖任务）纯执行时间全部压进 5 分钟以内（4.89m / 4.57m / 4.61m）**，三场景合计从 **R6 的 43.86 分钟降至 14.07 分钟（整体再提速 3.12 倍，各场景提速 2.65×–3.82×）**；对比早期 **R5 诊断基线（合计 70.8 分钟）** 累计提速 **5.03 倍**。新增 **Final Test（Task Package 3：校园无障碍新闻报道）** 实测仅耗时 **62.85 秒（1.05 分钟）** 即完成 4 角色协同交付并通过质量验收。
@@ -40,9 +40,22 @@
 
 ---
 
-## 二、R7 六大核心提速与稳定性改造详解
+## 二、各提速小模块改动速查与核心改造详解
 
-本轮 14 个本地提交（`cc2bb6b`..`dd2ce50`）从**模型推理成本、网络传输阻塞、工具返回截断、大文件输出崩溃、死循环拦截、并发编排与收尾规则**六个层面同步切入：
+### 2.0 各子模块提速改动速查表
+
+| 子模块 | 核心改动文件 | 具体做了什么提速修改 | 直接提速收益 |
+|---|---|---|---|
+| **推理策略配置** | [`config.py`](../src/moumou/config.py) | 将 `deepseek` Profile 默认 `reasoning_effort` 设为 `"none"` | 消除常规工具调用前冗余 CoT 等待，显著缩短单步 LLM RTT |
+| **LLM 适配器** | [`adapters/llm.py`](../src/moumou/adapters/llm.py) | 支持单轮按需升级思考强度（`reasoning_effort_override`）；在 `none -> low` 切换时为后续 `assistant` 消息自动回填 `reasoning_content: ""` | 兼顾零思考极速执行与报错深度排障，彻底消除 DeepSeek 切换时的 `HTTP 400` 失败 |
+| **Worker 调度与保护** | [`orchestrator/worker.py`](../src/moumou/orchestrator/worker.py) | 错误/修复自动触发单轮 `"low"` 升级；同签名重复回合检测与纠偏；显式拦截截断 JSON（`__unparsed__`）返回 `invalid_tool_arguments` 引导分段写 | 消除场景三 25 KB HTML 输出误报 `protected_path` 空耗的 **~106 秒**，阻断工具重试死循环 |
+| **搜索与网络传输** | [`eval/search_budget.py`](../src/moumou/eval/search_budget.py)、[`tools/search.py`](../src/moumou/tools/search.py) | 复用按事件循环绑定的 `httpx` 连接池；透传 `HTTPS_PROXY`/`HTTP_PROXY`；将 `web_search` 读取超时收紧为 `7.0s` | 减少重复 TLS 握手，并在 SerpApi 偶发限流卡顿时 7 秒快速熔断而非拖慢整轮并发 |
+| **网页抓取与分页** | [`tools/source.py`](../src/moumou/tools/source.py) | 默认分页从 `8000` 调整为 `5000`；将 `next_offset`/`total_chars` 等关键导航字段置于 `text` 之前；请求超时收紧为 `8.0s` | 每次抓取完整落入 `8192` 字符工具窗口，消灭 `t2.reporter` **16 轮盲翻分页（34.4s）** |
+| **文件补丁工具** | [`tools/filesystem.py`](../src/moumou/tools/filesystem.py) | 在 `ApplyPatchTool` 中直接拒绝无变化空操作补丁（`updated == text`） | 阻断零收益重复 `apply_patch` 空转（此前曾出现高达数十次无效补丁循环） |
+| **委派与交付校验** | [`orchestrator/delegation.py`](../src/moumou/orchestrator/delegation.py)、[`eval/delivery_quality.py`](../src/moumou/eval/delivery_quality.py) | 前置拒绝同路径互斥验收规则；对子目录 Markdown 中的工作区相对路径引用增加安全的根路径回退校验 | 消除虚假引文/路径报错引发的 90 秒返工循环，并保留全部沙箱与敏感路径隔离 |
+| **团队编排与验收** | [`eval/team.py`](../src/moumou/eval/team.py)、[`prompts.py`](../src/moumou/prompts.py) | 强制两阶段并行 DAG；Task 2 强制显式 `deps` 继承全量文件；精简子任务验收（禁用严苛正则与全局 `%` 抽样）；HTML 强制两段写入；禁止 Leader `run_python` 收尾循环；测试 `serve_forever(poll_interval=0.01)` | 场景一生成 `pytest` 从 `14.7s` 降至 `0.38s`；消灭 `52s` `DEAD` 重修与 `30–60s` 收尾脚本循环 |
+
+本轮 14 个本地代码提交（`cc2bb6b`..`dd2ce50`）从**模型推理成本、网络传输阻塞、工具返回截断、大文件输出崩溃、死循环拦截、并发编排与收尾规则**六个层面同步切入：
 
 ### 1. 默认关闭冗余隐形思考 + 错误自适应单轮升级（`cc2bb6b`, `c23183a`, `70ee1a9`）
 - **根因**：`deepseek-flash` 在默认推理模式下会在每次简单工具调用（如 `read_file`、`write_file`）前输出数百至上千个隐藏思考 token，贡献了近一半的纯模型等待时间。
