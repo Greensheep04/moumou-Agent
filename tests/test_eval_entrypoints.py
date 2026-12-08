@@ -51,7 +51,7 @@ with patch('asyncio.run', forbidden), \\
 
 def offline_command(module, *arguments):
     environment = os.environ.copy()
-    for key in ("DEEPSEEK_API_KEY", "TAVILY_API_KEY", "MOUMOU_EVAL_API_KEY"):
+    for key in ("DEEPSEEK_API_KEY", "SERPAPI_API_KEY", "MOUMOU_EVAL_API_KEY"):
         environment.pop(key, None)
     environment["PYTHONIOENCODING"] = "utf-8"
     environment["PYTHONPATH"] = os.pathsep.join(

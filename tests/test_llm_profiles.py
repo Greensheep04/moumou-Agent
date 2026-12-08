@@ -29,10 +29,11 @@ def _clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def test_default_profile_is_official_flash():
+def test_default_profile_is_the_hkgai_course_gateway():
     s = LLMSettings.from_env(dotenv=".env.does-not-exist")
-    assert s.profile == DEFAULT_PROFILE == "deepseek"
-    assert (s.base_url, s.model) == ("https://api.deepseek.com", "deepseek-flash")
+    assert s.profile == DEFAULT_PROFILE == "hkgai"
+    assert (s.base_url, s.model) == ("https://api1.hkgai.net/v1", "t2_hkgai-v3_fp8_1m_e7")
+    assert (LLMSettings().base_url, LLMSettings().model) == (s.base_url, s.model)
 
 
 def test_debug_profile_uses_the_official_endpoint_and_its_own_key(monkeypatch):

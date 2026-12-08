@@ -85,7 +85,7 @@ or factual review and is not quality approval. New validation records actual run
 times; old cache times, publication dates, observation periods and forecast horizons
 remain distinct.
 
-Search starts with six fresh Tavily requests per scenario, shared by both tasks and
+Search starts with six fresh SerpApi requests per scenario, shared by both tasks and
 all four roles, for eighteen across the complete instructor suite. Cache hits are
 separate. Extra allowance requires a recorded explicit grant. This search allowance
 does not restrict the school's model reasoning/token access.

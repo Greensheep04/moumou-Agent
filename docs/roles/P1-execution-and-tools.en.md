@@ -20,7 +20,7 @@ task quality.
 | Path checks | `src/moumou/sandbox/local.py` | Resolve paths and reject workspace escapes/protected metadata |
 | Windows processes | `src/moumou/sandbox/winjob.py` | Native Windows process-lifetime support |
 | Git operations | `src/moumou/tools/git.py` | Structured local Git and separately classified remote push |
-| Search | `src/moumou/tools/search.py` | Configured Tavily retrieval with structured results |
+| Search | `src/moumou/tools/search.py` | Configured SerpApi retrieval with structured results |
 | Workspaces | `src/moumou/adapters/workspace.py`, `src/moumou/workspace/git.py` | Local directory provider and available GitWorkspaces backend |
 
 The default Engine uses LocalDirs. The formal team adapter wraps its provider with
@@ -97,7 +97,7 @@ is Conda `nlp`. `run_python` uses the project interpreter. The framework's Pytho
 command compatibility does not translate POSIX shell syntax into native Windows
 syntax. Follow [setup](../SETUP.en.md) for reproducible commands and configuration.
 
-`web_search` currently requires `TAVILY_API_KEY`. Formal evaluation wraps it in P3's
+`web_search` currently requires `SERPAPI_API_KEY`. Formal evaluation wraps it in P3's
 scenario search ledger: initially six fresh requests shared by the four roles and
 sequential tasks, with separate cache/deduplication counters and explicit additional
 grants. The course DeepSeek/HKGAI model access is separate. Another search provider is

@@ -51,6 +51,8 @@ def test_plan_records_opening_policy_without_keys_calls_or_session(
 ):
     bank, _case, _roles, _sha = single_case(tmp_path)
     output = tmp_path / "no-plan-session"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MOUMOU_LLM_PROFILE", raising=False)
     monkeypatch.setattr(LLMSettings, "from_env", classmethod(forbid))
     monkeypatch.setattr("moumou.config.load_dotenv", forbid)
     monkeypatch.setattr("httpx.Client", forbid)
@@ -60,6 +62,7 @@ def test_plan_records_opening_policy_without_keys_calls_or_session(
         options += ["--opening-context-tokens", str(requested)]
     assert cli.main(options) == 0
     preview = json.loads(capsys.readouterr().out)
+    assert preview["model"]["profile"] == "hkgai"
     policy = preview["opening_context_policy"]
     assert policy["requested_tokens"] == requested
     assert policy["effective_tokens"] == effective
@@ -70,7 +73,7 @@ def test_plan_records_opening_policy_without_keys_calls_or_session(
     assert context["max_output_tokens"] == 384_000
     assert (context["effective_trigger"], context["effective_target"],
             context["max_request_tokens"], context["max_tool_result_chars"]) == (
-        600_000, 400_000, 610_000, 8_192,
+        600_000, 256_000, 300_000, 4_000,
     )
     assert not output.exists()
 

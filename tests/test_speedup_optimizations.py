@@ -716,7 +716,7 @@ async def test_cli_human_review_revise_runs_bounded_revision_and_approves(tmp_pa
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
     })
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
 
     args = cli.parse_args([
         "--tasks", str(source), "--scenario", case.id, "--out", str(destination),
@@ -778,13 +778,13 @@ async def test_web_worker_review_revise_runs_revision_loop(tmp_path, monkeypatch
     run_root = tmp_path / "web_run"
     run_root.mkdir()
     env_file = tmp_path / ".env"
-    env_file.write_text("DEEPSEEK_API_KEY_OFFICIAL=sk-test\n", encoding="utf-8")
+    monkeypatch.delenv("MOUMOU_LLM_PROFILE", raising=False)
+    env_file.write_text("DEEPSEEK_API_KEY=sk-test\n", encoding="utf-8")
     (run_root / "test.json").write_text(json.dumps({
         "status": "queued",
         "scenarios": [{
             "scenario_id": "scenario_1",
             "goal": "Write a brief note",
-            "llm_profile": "deepseek",
             "reasoning_effort": "low",
         }],
     }), encoding="utf-8")
@@ -1040,7 +1040,7 @@ async def test_cli_revise_allows_incremental_direct_patch_under_strict_team_poli
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
     })
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
 
     args = cli.parse_args([
         "--tasks", str(source), "--scenario", case.id, "--out", str(destination),
@@ -1284,7 +1284,7 @@ async def test_cross_task_qa_coverage_inherits_unchanged_prior_product_files(tmp
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
     })
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
 
     args = cli.parse_args([
         "--tasks", str(source), "--scenario", case.id, "--out", str(destination),
@@ -1451,7 +1451,10 @@ async def test_search_budget_reuses_pooled_transport_across_calls(tmp_path, monk
 
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
             self.calls += 1
-            body = json.dumps({"results": [{"title": f"R{self.calls}", "url": f"https://ex.com/{self.calls}", "content": "ok"}]})
+            body = json.dumps({
+                "search_metadata": {"status": "Success"},
+                "organic_results": [{"title": f"R{self.calls}", "link": f"https://ex.com/{self.calls}", "snippet": "ok"}],
+            })
             return httpx.Response(200, content=body.encode("utf-8"))
 
         async def aclose(self) -> None:
@@ -1460,7 +1463,7 @@ async def test_search_budget_reuses_pooled_transport_across_calls(tmp_path, monk
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:8888")
     monkeypatch.setattr("moumou.eval.search_budget.httpx.AsyncHTTPTransport", TrackingTransport)
 
-    delegate = WebSearchTool(api_key="tvly-test", provider="tavily")
+    delegate = WebSearchTool(api_key="serpapi-test")
     tool = SearchBudgetTool(tmp_path / "search", max_requests=4, delegate=delegate)
     ctx = ToolContext(task_id="t1", agent_id="dev@t1", workspace=tmp_path)
 

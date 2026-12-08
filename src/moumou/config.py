@@ -11,10 +11,6 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-DEFAULT_BASE_URL = "https://api.deepseek.com"
-#: DeepSeek serves V4.1-Flash-1017 under this stable id. The dated aliases also
-#: work, but they get retired -- always prefer the stable one.
-DEFAULT_MODEL = "deepseek-flash"
 VALID_REASONING_EFFORTS = ("none", "low", "high", "max")
 
 
@@ -80,7 +76,9 @@ LLM_PROFILES: dict[str, LLMProfile] = {
         max_output_tokens=384_000,
     ),
 }
-DEFAULT_PROFILE = "deepseek"
+DEFAULT_PROFILE = "hkgai"
+DEFAULT_BASE_URL = LLM_PROFILES[DEFAULT_PROFILE].base_url
+DEFAULT_MODEL = LLM_PROFILES[DEFAULT_PROFILE].model
 
 
 def resolve_profile(name: str | None = None, *, dotenv_profile: str = "") -> LLMProfile:

@@ -31,24 +31,27 @@ def test_push_cli_requires_explicit_execution_and_remote():
 
 async def test_search_missing_key_has_no_network(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
     result = await p1_live.validate_search(tmp_path / "check", "multi-agent systems")
-    assert not result["ok"] and result["error"] == "TAVILY_API_KEY is not configured"
+    assert not result["ok"] and result["error"] == "SERPAPI_API_KEY is not configured"
     assert (tmp_path / "check/summary.json").is_file()
 
 
 async def test_search_loads_local_env_and_records_only_metadata(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
-    (tmp_path / ".env").write_text("TAVILY_API_KEY=test-only-secret\n", encoding="utf-8")
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
+    (tmp_path / ".env").write_text("SERPAPI_API_KEY=test-only-secret\n", encoding="utf-8")
     requests = []
 
     def respond(request):
         requests.append(request)
-        assert request.headers["Authorization"] == "Bearer test-only-secret"
-        return httpx.Response(200, json={"results": [
-            {"title": "Example", "url": "https://example.org", "content": "A short result"}
-        ]})
+        assert request.url.params["api_key"] == "test-only-secret"
+        return httpx.Response(200, json={
+            "search_metadata": {"status": "Success"},
+            "organic_results": [
+                {"title": "Example", "link": "https://example.org", "snippet": "A short result"},
+            ],
+        })
 
     monkeypatch.setattr(p1_live, "default_tools", lambda: [
         WebSearchTool(transport=httpx.MockTransport(respond))

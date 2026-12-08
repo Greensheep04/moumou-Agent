@@ -101,10 +101,10 @@
 
 任务的 `llm` / `human` 汇总属于当前 phase；场景汇总跨两题累计。某次调用缺少 provider usage 时，
 保留已知小计，完整 token 总计为 null。脚本测试计数不等于服务计费；内部 HTTP 重试、失败调用计费、
-缺报缓存和价格均不能从默认零值推断。学校模型使用额度与 Tavily 搜索额度独立。
+缺报缓存和价格均不能从默认零值推断。学校模型使用额度与 SerpApi 搜索额度独立。
 
 `search_delta` 描述任务前后工具调用、实际 provider 尝试、缓存、并发去重和拒绝的变化；
-`search_scenario_cumulative` 是共享场景累计快照。初始六次新 Tavily HTTP 尝试由全组四人、两题共享，
+`search_scenario_cumulative` 是共享场景累计快照。初始六次新 SerpApi HTTP 尝试由全组四人、两题共享，
 缓存保留原检索时间，并发相同请求不必增加 provider 尝试。工具返回额度不足不证明已询问或取得批准。
 追加额度需要真实、明确且保留来源的批准，同一批准 ID 重复恢复不能重复增加额度。
 

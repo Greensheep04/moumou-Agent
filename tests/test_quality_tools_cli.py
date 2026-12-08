@@ -168,7 +168,7 @@ async def exercise(tmp_path, monkeypatch, *, transport, reasoning_effort=None):
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
     })
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
     options = ["--tasks", str(bank), "--out", str(out), "--human", "files",
                "--quality-review", "deferred", "--search-requests", "0"]
     if transport == "stream":

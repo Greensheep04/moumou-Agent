@@ -2,7 +2,7 @@
 
 ## 当前交付范围
 
-P1 提供文件工具、shell/Python 执行、Git 本地操作、经过框架审批的推送、Tavily 搜索，以及可注入 Engine 的 Git worktree Provider。当前共享接口及 P3 人答恢复相关字段见[接口说明](INTERFACES.md)，不能将早期“contracts 未改”视为当前仓库状态。
+P1 提供文件工具、shell/Python 执行、Git 本地操作、经过框架审批的推送、SerpApi 搜索，以及可注入 Engine 的 Git worktree Provider。当前共享接口及 P3 人答恢复相关字段见[接口说明](INTERFACES.md)，不能将早期“contracts 未改”视为当前仓库状态。
 
 所有工具通过 `default_tools()` 注册。工作区 Provider 通过构造参数注入，默认 Engine 仍保留原来的 LocalDirs，避免改变队友的既有行为。
 
@@ -58,7 +58,7 @@ engine = Engine(llm, human=human, workspace=provider, settings=settings)
 | run_python | path 或 code 二选一；args；timeout_s | 使用运行框架的 Python 解释器；args 推荐字符串数组 |
 | git | operation；paths/message/name/branch | status/diff/add/commit/log/branch/merge |
 | git_push | branch；remote 默认 origin | 只接受已配置 remote 名和本地分支，不提供 force push |
-| web_search | query；max_results 默认 5，范围 1–5 | Tavily 检索，返回 title/url/snippet JSON |
+| web_search | query；max_results 默认 5，范围 1–5 | SerpApi 检索，返回 title/url/snippet JSON |
 
 保留 echo、ask_human、submit_plan、submit_result 和 submit_revision。后四种标记工具由编排器拦截，不应当作普通执行工具直接调用。
 
@@ -106,9 +106,9 @@ release 只移除受本 Provider 管理的干净 worktree，保留分支与交�
 
 审批由现有 Gate 执行：写文件、Git 本地操作和联网默认免审批；删除、shell/Python、推送默认需审批。应用不能直接调用工具后声称已经执行审批，实际用户操作应经过 Gate。
 
-Tavily 密钥通过 `TAVILY_API_KEY` 环境变量或 `ToolContext.env` 注入；密钥缺失时返回配置错误。支持构造时传入 api_key/HTTP transport，便于服务装配和测试，不在模型参数中索取密钥。
+SerpApi 密钥通过 `SERPAPI_API_KEY` 环境变量或 `ToolContext.env` 注入；密钥缺失时返回配置错误。支持构造时传入 api_key/HTTP transport，便于服务装配和测试，不在模型参数中索取密钥。
 
-搜索遵循 [Tavily 官方 Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search)：POST /search，Bearer 授权，将结果 content 映射为 snippet。HTTP 请求超时 20 秒，响应上限 2 MiB；401、429、服务错误和超时返回可读错误，不回显服务原始响应体。
+搜索通过 SerpApi 的 `GET /search.json` 使用 Google 搜索，将自然搜索结果的 `link` 映射到 `url`。HTTP 请求超时 20 秒，响应上限 2 MiB。认证失败、限流、服务错误和超时返回简要错误，服务原始响应体不进入工具输出。
 
 Git 本地操作和推送会移除继承/上下文中的 GIT_* 重定向及配置变量，保留系统凭证管理器和 SSH 默认配置；不支持通过 GIT_SSH_COMMAND 注入自定义命令。GitHub 推送使用系统已有 Git 凭证管理器或 SSH 配置，不在工具参数里传 Token；无交互凭证时返回失败，不挂起等待终端输入。
 

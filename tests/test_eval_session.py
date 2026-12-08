@@ -74,7 +74,7 @@ async def exercise_session(tmp_path, monkeypatch, *, first_decision, single_task
     monkeypatch.setattr("moumou.eval.artifacts._code_version", lambda: {
         "git_commit": "a" * 40, "source_sha256": "b" * 64, "git_dirty": False,
     })
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
 
     def network_forbidden(*args, **kwargs):
         raise AssertionError("teacher-session regression attempted a real HTTP client")
@@ -281,7 +281,7 @@ async def test_formal_session_git_mutations_require_human_before_tool_execution(
     monkeypatch.setattr("moumou.tools.default_tools", lambda: [
         RecordingGit() if tool.name == "git" else tool for tool in default_tools()
     ])
-    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
 
     def network_forbidden(*args, **kwargs):
         raise AssertionError("Git-approval regression attempted a real HTTP client")

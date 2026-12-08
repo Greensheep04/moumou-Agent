@@ -45,9 +45,9 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `DEEPSEEK_MODEL` | DeepSeek/HKGAI 服务指定的模型名称 |
 | `DEEPSEEK_BASE_URL` | 兼容服务地址，包含服务要求的 API 前缀 |
 | `DEEPSEEK_TIMEOUT_S` | 单次模型请求超时秒数，默认 180 |
-| `TAVILY_API_KEY` | 需要真实联网调查的任务所用的搜索密钥 |
+| `SERPAPI_API_KEY` | SerpApi 搜索密钥，联网检索任务需要 |
 
-HKGAI 也沿用 `DEEPSEEK_*` 配置名。课程 HKGAI 公共地址为 `https://api1.hkgai.net/v1`，配置模型为 `t2_hkgai-v3_fp8_1m_e7`。真实密钥只填写在本地 `.env` 中。环境变量优先于 `.env`；密钥和运行产物不进入 Git。
+默认使用 HKGAI 课程网关，沿用 `DEEPSEEK_*` 配置名，地址为 `https://api1.hkgai.net/v1`，模型为 `t2_hkgai-v3_fp8_1m_e7`。如需切换到官方 DeepSeek，设置 `MOUMOU_LLM_PROFILE=deepseek` 并填写 `DEEPSEEK_API_KEY_OFFICIAL`。真实密钥填在本地 `.env` 中，进程环境变量优先于 `.env`。密钥和运行产物不进入 Git。
 
 ## 框架检查
 
@@ -133,7 +133,7 @@ SCENARIO_ROOT/human/responses/REQUEST_ID.json
 
 ## 搜索配额与执行边界
 
-`--search-requests 6` 为每组提供初始六次新的 Tavily HTTP 尝试，由四角色和两道任务共享；完整三组共初始十八次。缓存命中与并发去重分别记录。对问题作出明确人类答复 `/grant-search N` 可以增加配额，模型不能自行授权。
+`--search-requests 6` 为每组提供初始六次新的 SerpApi HTTP 尝试，由四角色和两道任务共享；完整三组共初始十八次。缓存命中与并发去重分别记录。对问题作出明确人类答复 `/grant-search N` 可以增加配额，模型不能自行授权。
 
 搜索配额与学校模型调用额度分开。每节点步数、token 和协作式时间上限用于避免失控执行，不代表金额预算或整组硬截止时间。真实人类等待和交付后的质量审阅等待按各自边界记录。
 

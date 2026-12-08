@@ -38,14 +38,14 @@ configuration without printing credentials into logs or commits.
 
 **Does the model automatically search the internet?**
 
-The current project performs live retrieval through the registered Tavily
-`web_search` tool, configured with `TAVILY_API_KEY`. A model response alone is not
+The project performs live Google Search through the SerpApi-backed `web_search`
+tool, configured with `SERPAPI_API_KEY`. A model response alone is not
 evidence that web retrieval occurred. Other search providers are not currently
 configured by the formal runner.
 
 **Why did search stop while model reasoning still works?**
 
-The initial allowance is six fresh Tavily requests per scenario, shared by all
+The initial allowance is six fresh SerpApi requests per scenario, shared by all
 four agents and both tasks. Cache hits and concurrent deduplication have separate
 records. Model tokens use a different allowance. An actual human can explicitly
 grant more searches with `/grant-search N`; the same approved request ID is not

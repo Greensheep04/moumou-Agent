@@ -535,7 +535,7 @@ is idempotent; conflicting reuse is rejected. Resumed HumanIO callbacks must use
 identity and cannot promise exactly-once side effects for arbitrary external callbacks.
 
 `search_budget.SearchBudgetTool` wraps only the registered P1 `web_search` implementation,
-preserving its Tool contract. The initial six fresh Tavily HTTP attempts are shared by
+preserving its Tool contract. The initial six fresh SerpApi HTTP attempts are shared by
 all four roles and both tasks of one scenario, with separate counters for tool calls,
 actual provider attempts, cache hits, deduplication and denials. Cached evidence retains
 its original retrieval time. Additional allowance requires a real human grant; a denied
@@ -736,7 +736,7 @@ code points and 16384 UTF-8 bytes. Model-supplied document bodies, paths, namesp
 other extra arguments reject. The tool uses the bound store's `document_version` to
 validate metadata, index and raw/text hashes, and requires a registered source. It does
 not read the latest-cache pointer, make HTTP/search calls, append a read event or spend
-a Tavily request.
+a search request.
 
 | `status` | `ToolResult.ok` | `lexical_match` | Meaning |
 | --- | --- | --- | --- |
