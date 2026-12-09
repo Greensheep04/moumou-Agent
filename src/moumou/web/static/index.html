@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hans" data-theme="light">
+<html lang="zh-Hans" data-theme="metal">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,6 +14,8 @@
   <div id="layout" class="layout">
     <!-- Left Sidebar: Session Navigation & Quick Settings -->
     <aside class="island rail" aria-label="会话列表">
+      <span class="hw-screw sc-tl" aria-hidden="true"></span>
+      <span class="hw-screw sc-bl" aria-hidden="true"></span>
       <div class="rail-header">
         <div class="brand">
           <button id="brand-robot" type="button" class="brand-mark robot-mark" title="点我眨眨眼" aria-label="Moumou 助手图标（点击互动眨眼）">
@@ -100,7 +102,7 @@
           </div>
           <label for="scenario" class="sr-only">场景</label>
           <select id="scenario" class="select-compact" hidden></select>
-          <button id="theme-toggle" type="button" class="btn-icon" title="切换浅色 / 纯黑深色模式" aria-label="切换浅色或纯黑深色模式">
+          <button id="theme-toggle" type="button" class="btn-icon" title="切换浅色（金属/极简）与夜间模式" aria-label="切换浅色或夜间模式">
             <svg class="icon-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
             <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 10.2A5.6 5.6 0 0 1 5.8 2.8a5.8 5.8 0 1 0 7.4 7.4Z"/></svg>
           </button>
@@ -260,6 +262,8 @@
 
     <!-- Right Inspector: Live Subagents, Workspace, Deliverables -->
     <aside class="island inspector" aria-label="运行详情面板">
+      <span class="hw-screw sc-tr" aria-hidden="true"></span>
+      <span class="hw-screw sc-br" aria-hidden="true"></span>
       <div class="inspector-header">
         <h2>运行详情</h2>
         <span id="inspector-summary" class="inspector-summary"></span>
@@ -277,6 +281,10 @@
   <!-- Wide Centered File & Deliverable Preview Modal -->
   <div id="preview-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="preview-title" hidden>
     <div class="modal-panel">
+      <span class="hw-screw sc-tl" aria-hidden="true"></span>
+      <span class="hw-screw sc-tr" aria-hidden="true"></span>
+      <span class="hw-screw sc-bl" aria-hidden="true"></span>
+      <span class="hw-screw sc-br" aria-hidden="true"></span>
       <header class="modal-header">
         <div class="modal-title-wrap">
           <h3 id="preview-title">文件预览</h3>
@@ -296,6 +304,10 @@
   <!-- Settings Modal: API Keys, Appearance, Guide -->
   <div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" hidden>
     <div class="modal-panel modal-settings">
+      <span class="hw-screw sc-tl" aria-hidden="true"></span>
+      <span class="hw-screw sc-tr" aria-hidden="true"></span>
+      <span class="hw-screw sc-bl" aria-hidden="true"></span>
+      <span class="hw-screw sc-br" aria-hidden="true"></span>
       <header class="modal-header">
         <div class="modal-title-wrap">
           <h3 id="settings-modal-title">设置与桌面配置</h3>
@@ -422,14 +434,24 @@
                 <span class="setting-hint">与右上角快捷切换按钮实时同步</span>
               </div>
               <div class="theme-grid">
-                <button id="theme-card-light" type="button" class="theme-card">
-                  <div class="theme-preview theme-preview-light" aria-hidden="true">
+                <button id="theme-card-minimal" type="button" class="theme-card">
+                  <div class="theme-preview theme-preview-minimal" aria-hidden="true">
                     <span class="tp-bar"></span>
                     <div class="tp-cols"><span></span><span></span><span></span></div>
                   </div>
                   <div class="theme-meta">
-                    <strong>光棱极净浅色</strong>
-                    <small>冷瓷白底座 + 悬浮毛玻璃 + 10 色高对比角色条</small>
+                    <strong>极简</strong>
+                    <small>瑞士瓷白画布 + 通透毛玻璃卡片 + 钴蓝光效</small>
+                  </div>
+                </button>
+                <button id="theme-card-metal" type="button" class="theme-card">
+                  <div class="theme-preview theme-preview-metal" aria-hidden="true">
+                    <span class="tp-bar"></span>
+                    <div class="tp-cols"><span></span><span></span><span></span></div>
+                  </div>
+                  <div class="theme-meta">
+                    <strong>金属</strong>
+                    <small>阳极氧化哑光铝机身 + 精密微浮雕按键 + 嵌入式 OLED</small>
                   </div>
                 </button>
                 <button id="theme-card-dark" type="button" class="theme-card">
@@ -438,8 +460,8 @@
                     <div class="tp-cols"><span></span><span></span><span></span></div>
                   </div>
                   <div class="theme-meta">
-                    <strong>纯黑曜石深色</strong>
-                    <small>纯黑低眩光底座 + 细镜面高光 + 提亮 10 色标签</small>
+                    <strong>夜间</strong>
+                    <small>喷砂黑钛深空机身 + 低眩光阅读舱 + 镜面棱线</small>
                   </div>
                 </button>
               </div>
@@ -470,7 +492,7 @@
               </div>
               <ol class="guide-steps">
                 <li><strong>配置密钥</strong>：在「模型与密钥」选择服务商，粘贴 API Key 并可点击「测试连接」确认有效，再点击「保存配置」。</li>
-                <li><strong>发送任务与调节思考强度</strong>：描述你的目标、限制条件与期望文件；日常推荐「轻度」速度与质量最平衡，极速模式可选「关闭」。</li>
+                <li><strong>发送任务与调节思考强度</strong>：描述你的目标、限制条件与期望文件；默认「自动」（极速优先，复杂与恢复轮次自动升档思考），也可按需切换「关闭 / 轻度 / 深度 / 最强」。</li>
                 <li><strong>观察轨迹与验收交付</strong>：在中间展开「工作轨迹」实时看多代理协作，或在右侧点击某个子代理「聚焦」；完成后点击「交付物」可在线渲染 Markdown、交互预览 HTML 或下载源码。</li>
               </ol>
             </div>

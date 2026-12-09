@@ -561,6 +561,7 @@ class TaskRunner:
         )
         rejected_recoveries = defaultdict(int)
         last_turn_had_error = False
+        consecutive_submit_rejections = 0
         recent_turn_sigs: deque[tuple[tuple[str, str], ...]] = deque(maxlen=12)
 
         for step in range(attempted + 1, node.budget.max_steps + 1):
@@ -818,6 +819,8 @@ class TaskRunner:
                         )
                         if any(_tool_result_errored(res) for res in results):
                             turn_had_error = True
+                        else:
+                            consecutive_submit_rejections = 0
                         for item, res in zip(batch, results, strict=True):
                             if res.artifacts:
                                 self._tool_writes[node.id].update(res.artifacts)
@@ -880,6 +883,28 @@ class TaskRunner:
                         return
                     if _tool_result_errored(result):
                         turn_had_error = True
+                        consecutive_submit_rejections += 1
+                        if consecutive_submit_rejections in (2, 3):
+                            ctx.inject_steering([
+                                "Fix your submit_result arguments directly instead of repeating "
+                                "the same call. Pass files as a JSON list of strings, "
+                                'e.g. {"summary": "...", "files": ["work/file.md"]}.',
+                            ])
+                        if (self.repo.targeted_recovery and node.parent_id is not None
+                                and consecutive_submit_rejections >= 6):
+                            self.trace.record(
+                                task_id=node.id,
+                                kind="task",
+                                name="submit_result_loop_stopped",
+                                agent_id=agent.id,
+                                count=consecutive_submit_rejections,
+                                error=(result.error or "")[:500],
+                            )
+                            self._fail(
+                                node.id,
+                                f"repeated_submit_result_rejection:{(result.error or '')[:200]}",
+                            )
+                            return
                     if (result.error or "").startswith("local_acceptance_repair:"):
                         repairing = True
                     if self._stop_if_recovery_exhausted(node, result.error, rejected_recoveries):
@@ -917,6 +942,8 @@ class TaskRunner:
                             )
                 if _tool_result_errored(result):
                     turn_had_error = True
+                else:
+                    consecutive_submit_rejections = 0
                 ctx.add_tool_result(
                     call.id, result, tool_name=call.name, workspace=workspace,
                     limit=self._tool_result_chars(),
@@ -2513,15 +2540,38 @@ def _declared_artifacts(workspace: Path, files: list[str]) -> list[str]:
 
 
 def _coerce_result(args: dict) -> TaskResult:
-    """返回模型可修正的字段错误。"""
+    """规范化 JSON 编码的列表字段并在校验失败时返回模型可修正的字段错误。"""
+    normalized: object = args
+    if isinstance(args, dict):
+        normalized = dict(args)
+        for field in ("files", "blockers"):
+            if field not in normalized:
+                continue
+            val = normalized[field]
+            if val is None:
+                normalized[field] = []
+            elif isinstance(val, str):
+                raw = val.strip()
+                if raw.startswith("["):
+                    try:
+                        parsed = json.loads(raw)
+                        if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+                            normalized[field] = parsed
+                    except ValueError:
+                        pass
     try:
-        return TaskResult.model_validate(args)
+        return TaskResult.model_validate(normalized)
     except ValidationError as exc:
         details = [
             f"{'.'.join(map(str, error['loc'])) or 'submit_result'}: {error['msg']}"
             for error in exc.errors()[:8]
         ]
-        raise InvalidResultFiles("Invalid result fields: " + " | ".join(details)) from exc
+        hint = (
+            ' (pass files as a JSON array of relative paths, e.g. ["work/output.md"])'
+            if any("files" in error.get("loc", ()) for error in exc.errors())
+            else ""
+        )
+        raise InvalidResultFiles("Invalid result fields: " + " | ".join(details) + hint) from exc
 
 
 def _execute_bits(path: Path) -> int:

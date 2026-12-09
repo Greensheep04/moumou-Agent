@@ -2130,3 +2130,75 @@ async def test_subtask_omitting_acceptance_target_from_files_is_rejected_and_acc
     assert sub.status == "DONE"
     assert sub.artifacts == ["research/dossier.md"]
 
+
+def test_coerce_result_normalizes_json_encoded_files_and_rejects_scalar_strings():
+    from moumou.orchestrator.worker import InvalidResultFiles, _coerce_result
+
+    r1 = _coerce_result({"summary": "ok", "files": '["work/a.md", "work/b.md"]'})
+    assert r1.files == ["work/a.md", "work/b.md"]
+
+    r2 = _coerce_result({"summary": "ok", "files": None, "blockers": '["waiting"]'})
+    assert r2.files == [] and r2.blockers == ["waiting"]
+
+    with pytest.raises(InvalidResultFiles, match="files.*JSON array"):
+        _coerce_result({"summary": "ok", "files": "safe.txt"})
+
+    with pytest.raises(InvalidResultFiles, match="acceptance_files"):
+        _coerce_result({"files": ["release.md"], "acceptance_files": "check.py"})
+
+
+async def test_consecutive_submit_result_rejection_circuit_breaker_stops_runaway_subtask(tmp_path):
+    """Consecutive invalid submit_result calls fail cleanly in 6 steps instead of hitting max_steps."""
+    worker_steps = 0
+
+    def script(messages, _tools):
+        nonlocal worker_steps
+        system = str(messages[0].get("content", ""))
+        brief = str(messages[1].get("content", ""))
+        if "You are the lead agent" not in system:
+            worker_steps += 1
+            # Pass malformed files=dict (not coercible) so every submit_result fails validation
+            return LLMResponse(tool_calls=[ToolCall(
+                id=f"s{worker_steps}",
+                name="submit_result",
+                args={"summary": "looping", "files": {"bad": "shape"}},
+            )])
+
+        if "(this task has no upstream dependencies)" in brief:
+            return LLMResponse(tool_calls=[ToolCall(
+                id="plan",
+                name="submit_plan",
+                args={
+                    "reasoning": "Run child",
+                    "roles": [{"name": "reporter", "title": "Reporter", "description": "Writes", "reason": "Draft"}],
+                    "subtasks": [{
+                        "key": "sub1",
+                        "role": "reporter",
+                        "goal": "Create report.md",
+                        "deps": [],
+                        "acceptance": [{"kind": "file_exists", "target": "report.md"}],
+                    }],
+                },
+            )])
+        return LLMResponse(tool_calls=[ToolCall(
+            id="blocked", name="report_blocked",
+            args={"reason": "child repeated invalid submit_result", "required_input": "n/a"},
+        )])
+
+    with Engine(
+        FakeLLM(script),
+        settings=Settings(root=tmp_path, memory_enabled=False, role_review_enabled=False),
+    ) as engine:
+        engine.repo.targeted_recovery = True
+        root = engine.submit("Run subtask", budget=Budget(max_steps=30, max_retries=0))
+        await engine.run()
+        sub = next(t for t in engine.repo.children(root.id))
+        events = engine.trace.query(sub.id)
+
+    assert worker_steps == 6
+    assert sub.status == "DEAD"
+    assert (sub.error or "").startswith("repeated_submit_result_rejection:")
+    stopped = [e for e in events if e.kind == "task" and e.name == "submit_result_loop_stopped"]
+    assert len(stopped) == 1 and stopped[0].payload["count"] == 6
+
+

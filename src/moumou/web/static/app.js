@@ -454,13 +454,24 @@ function markdownNode(text) {
 
 /* ======================== Session List & Run Lifecycle ======================== */
 
+let scrollProgressRaf = 0;
+
 function updateScrollProgress() {
   const thread = $("thread");
   const bar = $("scroll-progress");
   if (!thread || !bar) return;
   const max = thread.scrollHeight - thread.clientHeight;
-  const ratio = max > 0 ? Math.min(1, Math.max(0, thread.scrollTop / max)) : 0;
-  bar.style.transform = `scaleX(${ratio})`;
+  const ratio = max > 4 ? Math.min(1, Math.max(0, thread.scrollTop / max)) : 0;
+  bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+}
+
+function scheduleScrollProgress() {
+  updateScrollProgress();
+  if (scrollProgressRaf) return;
+  scrollProgressRaf = requestAnimationFrame(() => {
+    scrollProgressRaf = 0;
+    updateScrollProgress();
+  });
 }
 
 function updateArchivedNote() {
@@ -687,8 +698,10 @@ function resetRun(id, scenario = "") {
   $("inspector-summary").textContent = "";
   ["scenario", "stop", "run-controls", "focus-bar"].forEach((k) => { $(k).hidden = true; });
   setError();
+  const thread = $("thread");
+  if (thread) thread.scrollTo({top: 0, behavior: "instant"});
   updateComposerModeUI();
-  updateScrollProgress();
+  scheduleScrollProgress();
   if (!id) renderDetail(true);
 }
 
@@ -829,7 +842,8 @@ function ensureWorkTrail(phase, parent, event) {
   toggle.addEventListener("click", () => {
     const open = el.classList.toggle("is-open");
     toggle.setAttribute("aria-expanded", open ? "true" : "false");
-    setTimeout(updateScrollProgress, 260);
+    scheduleScrollProgress();
+    setTimeout(scheduleScrollProgress, 260);
   });
 
   const trail = {
@@ -948,6 +962,7 @@ function handleStreamEvent(event, snapshot, phase, fragment) {
     const tail = turn.thinkingText.trim().split(/\n+/).pop() || "";
     const shortTail = tail.length > 72 ? tail.slice(-72) : tail;
     setTrailHeadline(trail, shortTail ? `${turn.roleName} · 思考中：${shortTail}` : `${turn.roleName} · 正在思考`, event);
+    scheduleScrollProgress();
     return;
   }
   if (event.channel === "content" && event.delta) {
@@ -973,6 +988,7 @@ function handleStreamEvent(event, snapshot, phase, fragment) {
     }
     turn.contentText += event.delta;
     turn.contentBody.textContent = turn.contentText;
+    scheduleScrollProgress();
     return;
   }
   if (event.channel === "done") {
@@ -997,6 +1013,7 @@ function finalizeLiveTurn(turn) {
   } else if (turn.contentWrap) {
     turn.contentWrap.remove();
   }
+  scheduleScrollProgress();
 }
 
 function finalizeAllLiveTurns() {
@@ -1227,6 +1244,7 @@ function addEvents(events, snapshot) {
     if (frag.childNodes.length) ensureRound(phase).activity.append(frag);
   }
   if (follow) thread.scrollTop = thread.scrollHeight;
+  scheduleScrollProgress();
 }
 
 /* ======================== Subagent Focus Filter ======================== */
@@ -1261,7 +1279,7 @@ function setFocusTask(taskId) {
     }
   }
   renderDetail(false);
-  updateScrollProgress();
+  scheduleScrollProgress();
 }
 
 /* ======================== Main Render Loop ======================== */
@@ -1353,7 +1371,7 @@ function render(snapshot) {
   renderDetail();
   liveStatus();
   updateComposerModeUI();
-  updateScrollProgress();
+  scheduleScrollProgress();
   if (statusChanged) listRuns().catch(() => {});
 }
 
@@ -1399,6 +1417,7 @@ function renderPending(pending) {
   if (key === state.pendingKey) return;
   state.pendingKey = key;
   $("pending").replaceChildren(...list.map(questionCard));
+  scheduleScrollProgress();
   if (list.length) {
     const reqId = list[0]?.request?.id;
     if (reqId && !state.focusedRequests.has(reqId)) {
@@ -2006,11 +2025,17 @@ function switchTab(tabName) {
 }
 
 function applyTheme(theme) {
-  const resolved = theme === "dark" ? "dark" : "light";
+  const normalized = theme === "light" ? "metal" : theme;
+  const resolved = ["minimal", "metal", "dark"].includes(normalized) ? normalized : "metal";
   document.documentElement.setAttribute("data-theme", resolved);
   localStorage.setItem("moumou-theme", resolved);
-  $("theme-card-light")?.classList.toggle("active", resolved === "light");
+  if (resolved !== "dark") {
+    localStorage.setItem("moumou-light-theme", resolved);
+  }
+  $("theme-card-minimal")?.classList.toggle("active", resolved === "minimal");
+  $("theme-card-metal")?.classList.toggle("active", resolved === "metal");
   $("theme-card-dark")?.classList.toggle("active", resolved === "dark");
+  scheduleScrollProgress();
 }
 
 function applyLayoutCollapse() {
@@ -2019,16 +2044,24 @@ function applyLayoutCollapse() {
   $("layout").classList.toggle("left-collapsed", left);
   $("layout").classList.toggle("right-collapsed", right);
   $("expand-left").hidden = !left;
+  scheduleScrollProgress();
+  setTimeout(scheduleScrollProgress, 280);
 }
 
-applyTheme(localStorage.getItem("moumou-theme") || "light");
+applyTheme(localStorage.getItem("moumou-theme") || "metal");
 applyLayoutCollapse();
 
 $("theme-toggle").addEventListener("click", () => {
   const cur = document.documentElement.getAttribute("data-theme");
-  applyTheme(cur === "dark" ? "light" : "dark");
+  if (cur === "dark") {
+    const preferredLight = localStorage.getItem("moumou-light-theme");
+    applyTheme(preferredLight === "minimal" ? "minimal" : "metal");
+  } else {
+    applyTheme("dark");
+  }
 });
-$("theme-card-light")?.addEventListener("click", () => applyTheme("light"));
+$("theme-card-minimal")?.addEventListener("click", () => applyTheme("minimal"));
+$("theme-card-metal")?.addEventListener("click", () => applyTheme("metal"));
 $("theme-card-dark")?.addEventListener("click", () => applyTheme("dark"));
 
 $("collapse-left").addEventListener("click", () => {
@@ -2047,7 +2080,16 @@ $("toggle-right").addEventListener("click", () => {
 
 $("error-dismiss").addEventListener("click", dismissError);
 $("clear-focus").addEventListener("click", () => setFocusTask(null));
-$("thread").addEventListener("scroll", updateScrollProgress, {passive: true});
+$("thread").addEventListener("scroll", scheduleScrollProgress, {passive: true});
+window.addEventListener("resize", scheduleScrollProgress, {passive: true});
+$("rounds").addEventListener("toggle", scheduleScrollProgress, true);
+$("rounds").addEventListener("transitionend", scheduleScrollProgress);
+$("layout").addEventListener("transitionend", scheduleScrollProgress);
+if (typeof ResizeObserver !== "undefined") {
+  const scrollObserver = new ResizeObserver(scheduleScrollProgress);
+  scrollObserver.observe($("thread"));
+  scrollObserver.observe($("rounds"));
+}
 
 $("undo-action").addEventListener("click", undoArchive);
 $("restore-archived-runs")?.addEventListener("click", () => {
@@ -2364,6 +2406,23 @@ function initDesktopMicroInteractions() {
         blinkTimer = setTimeout(() => robot.classList.remove(pick), 480);
       }
     });
+  }
+
+  if (!reducedMotion) {
+    document.addEventListener("pointerdown", (e) => {
+      const target = e.target.closest(".btn-primary, .starter-card, .effort-trigger");
+      if (!target || target.disabled) return;
+      const r = target.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const rip = document.createElement("span");
+      rip.className = "ripple-ring";
+      rip.style.left = `${(e.clientX - r.left).toFixed(1)}px`;
+      rip.style.top = `${(e.clientY - r.top).toFixed(1)}px`;
+      target.appendChild(rip);
+      const cleanup = () => rip.remove();
+      rip.addEventListener("animationend", cleanup, {once: true});
+      setTimeout(cleanup, 520);
+    }, {passive: true});
   }
 
   if (!canHover || reducedMotion) return;

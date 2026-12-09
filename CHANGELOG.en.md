@@ -4,6 +4,14 @@
 
 [简体中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
+## 2026-12-09 · v2.3 Selectable Appearance Themes & Stability Fixes
+
+- Added three selectable appearance themes in **Settings → Appearance**: **Minimal** (Swiss porcelain frosted glass), **Metal** (Anodized matte aluminum, default), and **Dark** (Bead-blasted dark titanium); the topbar toggle remembers the last-used light theme
+- Fixed the top scroll progress bar occasionally freezing halfway during streaming, trail expansion, sidebar collapse, or session switches
+- Improved `submit_result` parameter handling (normalizing JSON-encoded array strings with clearer schema hints) and added a consecutive rejection circuit breaker to prevent runaway subtask loops
+
+---
+
 ## 2026-12-08 · v2.2 Desktop GUI Redesign & Out-of-the-Box Usability
 
 ### Visual & Interaction Upgrades
